@@ -5,6 +5,7 @@
 </p>
 
 <h1 align="center">PKG BRIDGE 🌉</h1>
+
 ## ¿Qué es PKG BRIDGE?
 
 **PKG BRIDGE** es un gestor de archivos PKG que permite enviarlos directamente a una consola PS4 para su descarga e instalación mediante el payload.
