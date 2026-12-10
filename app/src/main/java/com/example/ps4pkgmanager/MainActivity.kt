@@ -7,9 +7,17 @@ import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Message
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.inputmethod.EditorInfo
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
@@ -28,7 +36,14 @@ import java.net.Socket
 import java.net.URL
 import java.nio.ByteBuffer
 
-class Pkg(val url: String, val id: String, val size: Long, val type: String, val patch: Boolean)
+class Pkg(
+    val url: String,      // enlace ya resuelto (tras redirecciones)
+    val origin: String,   // enlace original capturado, por si el resuelto caduca
+    val id: String,
+    val size: Long,
+    val type: String,
+    val patch: Boolean
+)
 
 class NeedsBrowser : Exception()
 
@@ -60,12 +75,26 @@ class MainActivity : Activity() {
     // Estado
     @Volatile private var run = 0          // identifica el envío vigente
     @Volatile private var connGen = 0      // identifica el intento de conexión vigente
-    @Volatile private var checking = false // true mientras se comprueba el PKG
     private var conn = Conn.OFF
     private var host = ""                  // IP de la consola conectada
     private var sending = false
     private var relay: ServerSocket? = null
     private var web: WebView? = null
+    private val popups = mutableListOf<WebView>()   // pestañas de anuncios (ocultas)
+    @Volatile private var referer: String? = null   // página desde la que se capturó la descarga
+    private var captured = false                    // evita capturar la descarga dos veces
+    @Volatile private var resolved: Pkg? = null     // PKG ya comprobado, listo para enviar
+    @Volatile private var resolving = false         // true mientras se prepara el enlace
+    @Volatile private var resolveGen = 0            // identifica la preparación vigente
+    @Volatile private var autoSend = false          // enviar en cuanto el enlace quede listo
+    private val resolveRunnable = Runnable { resolve() }
+
+    /** Mismo User-Agent en el WebView y en las descargas: cf_clearance de Cloudflare va atado a él. */
+    private val ua: String by lazy {
+        WebSettings.getDefaultUserAgent(this)
+            .replace("; wv", "")
+            .replace(Regex(" Version/\\d+\\.\\d+"), "")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -102,6 +131,27 @@ class MainActivity : Activity() {
             }
         }
         btnPaste.setOnClickListener { paste() }
+        etUrl.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(t: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun afterTextChanged(e: Editable?) {}
+            override fun onTextChanged(t: CharSequence?, start: Int, before: Int, count: Int) {
+                // Cualquier cambio invalida el enlace ya preparado
+                resolveGen += 1
+                resolved = null
+                resolving = false
+                autoSend = false
+                etUrl.removeCallbacks(resolveRunnable)
+                refreshSend()
+                // Pegar (varios caracteres de golpe) o compartir prepara el enlace solo; teclear no
+                val text = t?.toString()?.trim().orEmpty()
+                if (before == 0 && count >= 10 && text.startsWith("http")) {
+                    etUrl.postDelayed(resolveRunnable, 600)
+                }
+            }
+        })
+        etUrl.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_DONE) { resolve(); true } else false
+        }
         btnSend.setOnClickListener { send() }
 
         render()
@@ -155,7 +205,7 @@ class MainActivity : Activity() {
     }
 
     private fun refreshSend() {
-        val on = conn == Conn.ON && !sending
+        val on = conn == Conn.ON && !sending && !resolving && resolved != null
         btnSend.isEnabled = on
         btnSend.alpha = if (on) 1f else 0.6f
     }
@@ -247,7 +297,8 @@ class MainActivity : Activity() {
                         host = target
                         conn = Conn.ON
                         render()
-                        say("Listo. Conectado y preparado.", Tone.OK)
+                        if (resolved != null) say("Conectado. El enlace está listo: toca Enviar a PS4.", Tone.OK)
+                        else say("Listo. Conectado y preparado.", Tone.OK)
                     }
                 }
             } catch (e: Exception) {
@@ -270,7 +321,7 @@ class MainActivity : Activity() {
     private fun disconnect() {
         connGen += 1
         run += 1
-        checking = false
+        autoSend = false
         relay?.close()
         relay = null
         host = ""
@@ -284,14 +335,87 @@ class MainActivity : Activity() {
 
     // ───────────────────────── Envío (siempre en modo puente) ─────────────────────────
 
+    /** Paso 1: resuelve el enlace (verificación, anuncios, redirecciones) y comprueba que sea un PKG. */
+    private fun resolve(fromBrowser: Boolean = false, linkOverride: String? = null) {
+        val link = linkOverride ?: directDrive(etUrl.text.toString().trim())
+        if (!link.startsWith("http")) {
+            autoSend = false
+            say("Pega el enlace del PKG.", Tone.ERROR)
+            return
+        }
+        if (!fromBrowser) referer = null
+        resolveGen += 1
+        val gen = resolveGen
+        resolving = true
+        resolved = null
+        refreshSend()
+        progress.visibility = View.GONE
+        say("Preparando el enlace…")
+        Thread {
+            try {
+                val pkg = inspect(link)
+                runOnUiThread {
+                    if (gen != resolveGen) return@runOnUiThread
+                    resolving = false
+                    resolved = pkg
+                    refreshSend()
+                    val mb = pkg.size / 1048576
+                    if (autoSend && conn == Conn.ON) {
+                        autoSend = false
+                        send()
+                    } else {
+                        autoSend = false
+                        say(
+                            "Enlace listo: ${pkg.id} ($mb MB)\n" +
+                                (if (conn == Conn.ON) "Toca Enviar a PS4." else "Conecta con la PS4 y toca Enviar a PS4."),
+                            Tone.OK
+                        )
+                    }
+                }
+            } catch (e: NeedsBrowser) {
+                runOnUiThread {
+                    if (gen != resolveGen) return@runOnUiThread
+                    resolving = false
+                    refreshSend()
+                    if (fromBrowser) {
+                        autoSend = false
+                        say(
+                            "El enlace capturado sigue pidiendo verificación (Cloudflare o sesión vencida). " +
+                                "Pega el enlace otra vez y completa la verificación en la página.",
+                            Tone.ERROR
+                        )
+                    } else {
+                        browse(link)
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (gen != resolveGen) return@runOnUiThread
+                    resolving = false
+                    autoSend = false
+                    refreshSend()
+                    say("No se pudo preparar el enlace.\n${e.message ?: e.javaClass.simpleName}", Tone.ERROR)
+                }
+            }
+        }.start()
+    }
+
+    /** Paso 2: manda a la PS4 el PKG ya preparado. */
     private fun send() {
         if (conn != Conn.ON) {
             say("Primero conecta con la PS4.", Tone.ERROR)
             return
         }
-        val link = directDrive(etUrl.text.toString().trim())
-        if (link.isEmpty()) {
-            say("Pega el enlace del PKG.", Tone.ERROR)
+        val pkg = resolved
+        if (pkg == null) {
+            // Aún no está preparado: se prepara y se envía solo al terminar
+            if (!resolving) {
+                autoSend = true
+                resolve()
+            } else {
+                autoSend = true
+                say("Preparando el enlace… se enviará en cuanto esté listo.")
+            }
             return
         }
         val target = host
@@ -300,29 +424,9 @@ class MainActivity : Activity() {
         progress.progress = 0
         run += 1
         val mine = run
-        checking = true
-        tvStatus.postDelayed({
-            if (mine == run && checking) {
-                run += 1
-                checking = false
-                setSending(false)
-                say("El servidor del enlace no respondió en 40 s. Nada se envió a la PS4.", Tone.ERROR)
-            }
-        }, 40000)
 
         Thread {
             try {
-                say("Comprobando el PKG…")
-                val pkg = try {
-                    inspect(link)
-                } catch (e: NeedsBrowser) {
-                    checking = false
-                    runOnUiThread { if (mine == run) browse(link) }
-                    return@Thread
-                }
-                checking = false
-                if (mine != run) return@Thread
-
                 say("Conectando con la PS4…")
                 loadPayload(target)
                 // El modo puente es el único modo: la PS4 descarga a través del celular, sin guardarse en él
@@ -345,7 +449,6 @@ class MainActivity : Activity() {
                     )
                 }
             } finally {
-                checking = false
                 runOnUiThread { if (mine == run) setSending(false) }
             }
         }.start()
@@ -362,20 +465,64 @@ class MainActivity : Activity() {
         return link
     }
 
+    private fun cookiesFor(url: String): String? = try {
+        CookieManager.getInstance().getCookie(url)
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Abre el enlace como lo haría el navegador: mismo User-Agent, cookies del WebView (cf_clearance,
+     * sesión) y Referer. Sigue las redirecciones a mano (incluido http<->https) y reenvía las cookies
+     * que correspondan a cada salto.
+     */
+    private fun open(link: String, range: String?): HttpURLConnection {
+        var current = link
+        for (hop in 0 until 8) {
+            val c = URL(current).openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = false
+            c.connectTimeout = 15000
+            c.readTimeout = 60000
+            c.setRequestProperty("User-Agent", ua)
+            c.setRequestProperty("Accept", "*/*")
+            c.setRequestProperty("Accept-Encoding", "identity")
+            referer?.let { c.setRequestProperty("Referer", it) }
+            cookiesFor(current)?.let { c.setRequestProperty("Cookie", it) }
+            if (range != null) c.setRequestProperty("Range", range)
+            val code = c.responseCode
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                val loc = c.getHeaderField("Location")
+                c.disconnect()
+                if (loc.isNullOrEmpty()) throw IllegalStateException("Redirección sin destino.")
+                current = URL(URL(current), loc).toString()
+                continue
+            }
+            return c
+        }
+        throw IllegalStateException("Demasiadas redirecciones.")
+    }
+
+    private fun isChallenge(c: HttpURLConnection, code: Int): Boolean {
+        val type = c.contentType
+        return (type != null && type.startsWith("text/html")) ||
+            c.getHeaderField("cf-mitigated") != null ||
+            code == 403 || code == 429 || code == 503
+    }
+
     /** Lee solo los primeros 128 bytes del enlace para validar que es un PKG. */
     private fun inspect(link: String): Pkg {
-        val c = URL(link).openConnection() as HttpURLConnection
+        val c = open(link, "bytes=0-127")
         try {
-            c.connectTimeout = 15000
-            c.readTimeout = 20000
-            c.setRequestProperty("Range", "bytes=0-127")
-            c.setRequestProperty("Accept-Encoding", "identity")
             val code = c.responseCode
-            val type = c.contentType
-            if (type != null && type.startsWith("text/html")) throw NeedsBrowser()
-            if (code != 206) {
-                throw IllegalStateException("El servidor respondió $code; ($type); hace falta descarga por rangos (206).")
+            if (isChallenge(c, code)) throw NeedsBrowser()
+            if (code != 206 && code != 200) {
+                throw IllegalStateException("El servidor respondió $code (${c.contentType}).")
             }
+            val size = if (code == 206) {
+                c.getHeaderField("Content-Range")?.substringAfter('/')?.toLongOrNull()
+            } else {
+                c.getHeaderField("Content-Length")?.toLongOrNull()
+            } ?: throw IllegalStateException("El servidor no informa el tamaño.")
             val head = ByteArray(128)
             DataInputStream(c.inputStream).readFully(head)
             if (!head.copyOf(4).contentEquals(byteArrayOf(0x7F, 0x43, 0x4E, 0x54))) {
@@ -388,13 +535,9 @@ class MainActivity : Activity() {
                 30 -> "PS4DP"
                 else -> "PS4GD"
             }
-            val finalUrl = c.url.toString()
-            if (finalUrl.length > 1000) throw IllegalStateException("El enlace es demasiado largo para el payload.")
-            val size = c.getHeaderField("Content-Range")?.substringAfter('/')?.toLongOrNull()
-                ?: throw IllegalStateException("El servidor no informa el tamaño.")
             val id = String(head, 64, 36, Charsets.US_ASCII).trimEnd('\u0000')
             val patch = (bb.getInt(120) and 0x60100000) != 0
-            return Pkg(finalUrl, id, size, pkgType, patch)
+            return Pkg(c.url.toString(), link, id, size, pkgType, patch)
         } finally {
             c.disconnect()
         }
@@ -516,25 +659,54 @@ class MainActivity : Activity() {
                     header(out, "200 OK", pkg.size)
                     return
                 }
-                val c = URL(pkg.url).openConnection() as HttpURLConnection
+                var c = open(pkg.url, range)
                 upstream = c
-                c.connectTimeout = 15000
-                c.readTimeout = 60000
-                c.setRequestProperty("Accept-Encoding", "identity")
-                if (range != null) c.setRequestProperty("Range", range)
-                val code = c.responseCode
+                var code = c.responseCode
+                if ((code != 200 && code != 206 || isChallenge(c, code)) && pkg.origin != pkg.url) {
+                    // El enlace resuelto pudo caducar: se vuelve a resolver desde el original
+                    c.disconnect()
+                    c = open(pkg.origin, range)
+                    upstream = c
+                    code = c.responseCode
+                }
                 val type = c.contentType
                 val html = type != null && type.startsWith("text/html")
                 if ((code == 200 || code == 206) && !html) {
-                    val contentRange = c.getHeaderField("Content-Range")
-                    val length = c.getHeaderField("Content-Length")?.toLongOrNull() ?: pkg.size
-                    header(
-                        out,
-                        if (code == 206) "206 Partial Content" else "200 OK",
-                        length,
-                        if (contentRange != null) "Content-Range: $contentRange\r\n" else ""
-                    )
-                    c.inputStream.copyTo(out, 65536)
+                    if (range != null && code == 200) {
+                        // El servidor ignora Range: se emula saltando bytes
+                        val m = Regex("bytes=(\\d*)-(\\d*)").find(range)
+                        val a = m?.groupValues?.get(1)?.toLongOrNull()
+                        val b = m?.groupValues?.get(2)?.toLongOrNull()
+                        val start = if (a != null) a else pkg.size - (b ?: pkg.size)
+                        val end = if (a != null) minOf(b ?: (pkg.size - 1), pkg.size - 1) else pkg.size - 1
+                        val input = c.inputStream
+                        var left = start
+                        while (left > 0) {
+                            val n = input.skip(left)
+                            if (n <= 0) break
+                            left -= n
+                        }
+                        val len = end - start + 1
+                        header(out, "206 Partial Content", len, "Content-Range: bytes $start-$end/${pkg.size}\r\n")
+                        val buf = ByteArray(65536)
+                        var remaining = len
+                        while (remaining > 0) {
+                            val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            remaining -= n
+                        }
+                    } else {
+                        val contentRange = c.getHeaderField("Content-Range")
+                        val length = c.getHeaderField("Content-Length")?.toLongOrNull() ?: pkg.size
+                        header(
+                            out,
+                            if (code == 206) "206 Partial Content" else "200 OK",
+                            length,
+                            if (contentRange != null) "Content-Range: $contentRange\r\n" else ""
+                        )
+                        c.inputStream.copyTo(out, 65536)
+                    }
                 } else {
                     say("El servidor del enlace rechazó la descarga ($code).", Tone.ERROR)
                     header(out, "502 Bad Gateway", 0)
@@ -549,22 +721,61 @@ class MainActivity : Activity() {
 
     // ───────────────────────── Navegador para enlaces de página ─────────────────────────
 
-    /** Abre la página para capturar el enlace de descarga real; no guarda nada en el celular. */
-    private fun browse(link: String) {
-        say("Es una página. Toca Descargar para capturar el enlace.")
+    /** Prepara un WebView que se comporta como Chrome (sin "wv"), con cookies de terceros para Turnstile. */
+    private fun newWeb(): WebView {
         val w = WebView(this)
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
-        w.webViewClient = WebViewClient()
-        w.setDownloadListener { dl, _, _, _, _ ->
-            closeWeb()
-            if (!dl.startsWith("http")) {
-                say("Esta página no entrega un enlace que la PS4 pueda abrir.", Tone.ERROR)
-            } else {
-                etUrl.setText(dl)
-                send()
+        w.settings.userAgentString = ua
+        w.settings.setSupportMultipleWindows(true)
+        w.settings.javaScriptCanOpenWindowsAutomatically = true
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(w, true)
+        w.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                // Bloquea intent://, market://, etc. que usan los anuncios para sacar al usuario de la app
+                val scheme = request.url.scheme ?: return true
+                return scheme != "http" && scheme != "https" && scheme != "about" && scheme != "blob"
             }
         }
+        w.webChromeClient = object : WebChromeClient() {
+            // "Se abre en pestaña nueva": los anuncios y, al final, la descarga llegan por aquí
+            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                val popup = newWeb()
+                popups.add(popup)
+                val transport = resultMsg.obj as WebView.WebViewTransport
+                transport.webView = popup
+                resultMsg.sendToTarget()
+                popup.postDelayed({ dropPopup(popup) }, 20000)
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView) = dropPopup(window)
+        }
+        w.setDownloadListener { dl, _, _, _, _ ->
+            if (captured) return@setDownloadListener
+            if (!dl.startsWith("http")) {
+                if (web != null) say("Esta página no entrega un enlace que la PS4 pueda abrir.", Tone.ERROR)
+                return@setDownloadListener
+            }
+            captured = true
+            closeWeb()
+            resolve(fromBrowser = true, linkOverride = dl)
+        }
+        return w
+    }
+
+    private fun dropPopup(p: WebView) {
+        if (popups.remove(p)) p.post { p.destroy() }
+    }
+
+    /** Abre la página para capturar el enlace de descarga real; no guarda nada en el celular. */
+    private fun browse(link: String) {
+        say("Es una página. Completa la verificación si aparece y toca Descargar. Si abre anuncios, vuelve a tocar Descargar hasta que empiece la descarga.")
+        captured = false
+        referer = link
+        val w = newWeb()
         w.loadUrl(link)
         web = w
 
@@ -595,6 +806,7 @@ class MainActivity : Activity() {
         web = null
         setContentView(root) // vuelve al formulario, que conserva lo escrito
         w.post { w.destroy() }
+        popups.toList().forEach { dropPopup(it) }
     }
 
     @Deprecated("Deprecated in Java")
@@ -619,6 +831,7 @@ class MainActivity : Activity() {
         relay?.close()
         run += 1
         connGen += 1
+        resolveGen += 1
         super.onDestroy()
     }
 
