@@ -83,6 +83,10 @@ class MainActivity : Activity() {
     private val popups = mutableListOf<WebView>()   // pestañas de anuncios (ocultas)
     @Volatile private var referer: String? = null   // página desde la que se capturó la descarga
     private var captured = false                    // evita capturar la descarga dos veces
+    private var validating = false                  // true mientras se comprueba un enlace descargado
+    private var pendingDl: String? = null           // enlace capturado mientras se comprueba otro
+    private var pendingMain = false
+    private var pendingRef: String? = null
     @Volatile private var resolved: Pkg? = null     // PKG ya comprobado, listo para enviar
     @Volatile private var resolving = false         // true mientras se prepara el enlace
     @Volatile private var resolveGen = 0            // identifica la preparación vigente
@@ -754,20 +758,58 @@ class MainActivity : Activity() {
             override fun onCloseWindow(window: WebView) = dropPopup(window)
         }
         w.setDownloadListener { dl, _, _, _, _ ->
-            if (captured) return@setDownloadListener
-            if (!dl.startsWith("http")) {
-                if (web != null) say("Esta página no entrega un enlace que la PS4 pueda abrir.", Tone.ERROR)
-                return@setDownloadListener
-            }
-            captured = true
-            closeWeb()
-            resolve(fromBrowser = true, linkOverride = dl)
+            // Los anuncios también "descargan": solo un enlace con cabecera PKG cierra la página
+            tryCapture(dl, w === web, w.url)
         }
         return w
     }
 
     private fun dropPopup(p: WebView) {
         if (popups.remove(p)) p.post { p.destroy() }
+    }
+
+    /**
+     * Comprueba que un enlace descargado sea de verdad un PKG antes de cerrar la página: los anuncios
+     * de la cadena también disparan descargas y esas se ignoran, sin salir del navegador. Solo un PKG
+     * válido cierra la página y sigue con la preparación. El Referer es la página que lo entregó.
+     */
+    private fun tryCapture(dl: String, fromMain: Boolean, ref: String?) {
+        if (captured) return
+        if (!dl.startsWith("http")) {
+            if (fromMain) say("Esta página no entrega un enlace que la PS4 pueda abrir.", Tone.ERROR)
+            return
+        }
+        if (validating) {
+            pendingDl = dl
+            pendingMain = fromMain
+            pendingRef = ref
+            return
+        }
+        validating = true
+        if (ref != null) referer = ref
+        Thread {
+            val ok = try { inspect(dl); true } catch (e: Exception) { false }
+            runOnUiThread {
+                validating = false
+                if (ok) {
+                    captured = true
+                    closeWeb()
+                    resolve(fromBrowser = true, linkOverride = dl)
+                } else {
+                    if (fromMain) say(
+                        "Ese enlace no era el PKG (o pidió verificación). Toca Descargar otra vez.",
+                        Tone.ERROR
+                    )
+                    val next = pendingDl
+                    val nextMain = pendingMain
+                    val nextRef = pendingRef
+                    pendingDl = null
+                    pendingMain = false
+                    pendingRef = null
+                    if (next != null) tryCapture(next, nextMain, nextRef)
+                }
+            }
+        }.start()
     }
 
     /** Abre la página para capturar el enlace de descarga real; no guarda nada en el celular. */
