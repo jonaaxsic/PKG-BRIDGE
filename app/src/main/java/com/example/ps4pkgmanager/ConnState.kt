@@ -18,6 +18,9 @@ object ConnState {
     /** Última URL escrita en el formulario, para restaurarla al volver. */
     @Volatile var url: String = ""
 
+    /** Cola de PKG pendientes (base -> update -> DLC), en orden. */
+    @Volatile var queue: MutableList<String> = mutableListOf()
+
     private const val PREF = "conn_state"
 
     /** Guarda todo el estado. Se llama en onPause, que es el último punto fiable antes de irse. */
@@ -26,6 +29,7 @@ object ConnState {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putString("host", if (conn == Conn.ON) host else "")
             .putString("url", url)
+            .putString("queue", queue.joinToString("\n"))
             .putString("pkg_url", p?.url ?: "")
             .putString("pkg_origin", p?.origin ?: "")
             .putString("pkg_id", p?.id ?: "")
@@ -43,6 +47,8 @@ object ConnState {
     fun restore(context: Context): Boolean {
         val s = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         url = s.getString("url", "") ?: ""
+        queue = (s.getString("queue", "") ?: "")
+            .split("\n").map { it.trim() }.filter { it.startsWith("http") }.toMutableList()
         val h = s.getString("host", "") ?: ""
         val pkgUrl = s.getString("pkg_url", "") ?: ""
         resolved = if (pkgUrl.isNotEmpty()) {

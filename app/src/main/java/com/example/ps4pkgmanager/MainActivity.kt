@@ -61,6 +61,10 @@ class MainActivity : Activity() {
     private lateinit var btnConnect: View
     private lateinit var btnSend: View
     private lateinit var btnPaste: View
+    private lateinit var btnQueueAdd: View
+    private lateinit var btnQueueClear: View
+    private lateinit var tvQueueCount: TextView
+    private lateinit var tvQueue: TextView
     private lateinit var ivConnect: ImageView
     private lateinit var tvConnect: TextView
     private lateinit var tvPill: TextView
@@ -120,6 +124,10 @@ class MainActivity : Activity() {
         btnConnect = findViewById(R.id.btnConnect)
         btnSend = findViewById(R.id.btnSend)
         btnPaste = findViewById(R.id.btnPaste)
+        btnQueueAdd = findViewById(R.id.btnQueueAdd)
+        btnQueueClear = findViewById(R.id.btnQueueClear)
+        tvQueueCount = findViewById(R.id.tvQueueCount)
+        tvQueue = findViewById(R.id.tvQueue)
         ivConnect = findViewById(R.id.ivConnect)
         tvConnect = findViewById(R.id.tvConnect)
         tvPill = findViewById(R.id.tvPill)
@@ -143,6 +151,12 @@ class MainActivity : Activity() {
             }
         }
         btnPaste.setOnClickListener { paste() }
+        btnQueueAdd.setOnClickListener { enqueueCurrent() }
+        btnQueueClear.setOnClickListener {
+            ConnState.queue.clear()
+            renderQueue()
+            say("Cola vaciada.")
+        }
         etUrl.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(t: CharSequence?, st: Int, c: Int, a: Int) {}
             override fun afterTextChanged(e: Editable?) {}
@@ -173,6 +187,7 @@ class MainActivity : Activity() {
 
         render()
         say("Ingresa la IP de tu PS4, activa el PayLoader en GoldHEN y toca Conectar.")
+        renderQueue()
         shared(intent)
     }
 
@@ -222,7 +237,8 @@ class MainActivity : Activity() {
     }
 
     private fun refreshSend() {
-        val on = conn == Conn.ON && !sending && !resolving && resolved != null
+        val on = conn == Conn.ON && !sending && !resolving &&
+            (resolved != null || ConnState.queue.isNotEmpty())
         btnSend.isEnabled = on
         btnSend.alpha = if (on) 1f else 0.6f
     }
@@ -230,6 +246,55 @@ class MainActivity : Activity() {
     private fun setSending(value: Boolean) {
         sending = value
         refreshSend()
+    }
+
+    private fun enqueueCurrent() {
+        val link = etUrl.text.toString().trim()
+        if (!link.startsWith("http")) {
+            say("Pega primero el enlace del PKG.", Tone.ERROR)
+            return
+        }
+        if (ConnState.queue.contains(link)) {
+            say("Ese enlace ya está en la cola.")
+            return
+        }
+        ConnState.queue.add(link)
+        ConnState.persist(this)
+        renderQueue()
+        say("PKG añadido a la cola. Orden: base, update y DLC.", Tone.OK)
+    }
+
+    private fun renderQueue() {
+        if (!::tvQueueCount.isInitialized) return
+        val items = ConnState.queue
+        tvQueueCount.text = if (items.isEmpty()) "Cola: vacía" else "Cola: ${items.size} PKG"
+        tvQueue.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+        tvQueue.text = items.mapIndexed { index, link ->
+            "${index + 1}. ${link.substringAfter("//").take(42)}"
+        }.joinToString("\n")
+    }
+
+    /**
+     * Termina el elemento actual de la cola y pasa automáticamente al siguiente:
+     * se retira el primero de la cola (el que ya se envió), el campo pasa a la siguiente
+     * URL pendiente, se prepara sola (debounce del watcher); autoSend hace que se
+     * envíe automáticamente al terminar la preparación.
+     */
+    private fun advanceQueue() {
+        runOnUiThread {
+            val current = etUrl.text.toString().trim()
+            if (current.isNotEmpty() && ConnState.queue.contains(current)) {
+                ConnState.queue.remove(current)
+            }
+            ConnState.persist(this)
+            renderQueue()
+            val next = ConnState.queue.firstOrNull()
+            if (next == null) return@runOnUiThread
+            etUrl.setText(next)
+            etUrl.setSelection(next.length)
+            autoSend = true
+            say("Siguiente PKG de la cola: preparando el enlace…", Tone.OK)
+        }
     }
 
     /** Muestra un mensaje en el cuadro de estado (se puede llamar desde cualquier hilo). */
@@ -372,7 +437,8 @@ class MainActivity : Activity() {
     }
 
     /** Paso 1: resuelve el enlace (verificación, anuncios, redirecciones) y comprueba que sea un PKG. */
-    private fun resolve(fromBrowser: Boolean = false, linkOverride: String? = null) {        val link = linkOverride ?: directDrive(etUrl.text.toString().trim())
+    private fun resolve(fromBrowser: Boolean = false, linkOverride: String? = null) {
+        val link = linkOverride ?: directDrive(etUrl.text.toString().trim())
         if (!link.startsWith("http")) {
             autoSend = false
             say("Pega el enlace del PKG.", Tone.ERROR)
@@ -443,6 +509,15 @@ class MainActivity : Activity() {
         }
         val pkg = resolved
         if (pkg == null) {
+            // Cola pendiente y sin enlace en el campo: empieza por el primero de la cola
+            if (ConnState.queue.isNotEmpty() && etUrl.text.toString().trim().isEmpty()) {
+                val link = ConnState.queue.removeAt(0)
+                ConnState.persist(this)
+                renderQueue()
+                autoSend = true
+                resolve(linkOverride = link)
+                return
+            }
             // Aún no está preparado: se prepara y se envía solo al terminar
             if (!resolving) {
                 autoSend = true
@@ -600,6 +675,7 @@ class MainActivity : Activity() {
 
     /** Consulta el avance cada 3 s hasta que la PS4 termina de descargar. */
     private fun watch(ip: String, taskId: Int, id: String, mine: Int) {
+        var completed = false
         while (mine == run && !isDestroyed) {
             Thread.sleep(3000)
             val p = post(ip, "get_task_progress", JSONObject().put("task_id", taskId))
@@ -616,9 +692,11 @@ class MainActivity : Activity() {
             if (total > 0 && done >= total) {
                 updateProgress(100)
                 say("Descarga completa. Confirma la instalación en la PS4.", Tone.OK)
+                completed = true
                 break
             }
         }
+        if (completed) advanceQueue()
     }
 
     // ───────────────────────── Modo puente (relay) ─────────────────────────
@@ -902,6 +980,7 @@ class MainActivity : Activity() {
             // El servicio verifica que 12800 siga vivo y recarga el payload si se cayó.
             KeepAliveService.start(this)
             render()
+            renderQueue()
             say("Conectado con $host.")
         }
     }

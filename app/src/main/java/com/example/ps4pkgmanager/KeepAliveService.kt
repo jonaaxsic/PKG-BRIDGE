@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
 
 /**
  * Mantiene viva la conexion con la consola mientras la Activity no este visible.
@@ -69,14 +68,24 @@ class KeepAliveService : Service() {
             ch.setShowBadge(false)
             nm.createNotificationChannel(ch)
         }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_app_logo)
-            .setContentTitle("PKG BRIDGE")
-            .setContentText("Conectado con ${ConnState.host}. La descarga sigue en la consola.")
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setOngoing(true)
-            .setShowWhen(false)
-            .build()
+        return if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_app_logo)
+                .setContentTitle("PKG BRIDGE")
+                .setContentText("Conectado con ${ConnState.host}. La descarga sigue en la consola.")
+                .setOngoing(true)
+                .setShowWhen(false)
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+                .setSmallIcon(R.drawable.ic_app_logo)
+                .setContentTitle("PKG BRIDGE")
+                .setContentText("Conectado con ${ConnState.host}. La descarga sigue en la consola.")
+                .setOngoing(true)
+                .setShowWhen(false)
+                .build()
+        }
     }
 
     companion object {
