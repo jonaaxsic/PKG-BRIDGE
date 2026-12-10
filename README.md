@@ -1,7 +1,7 @@
 <h1 align="center">PKG BRIDGE 🌉</h1>
 
 <p align="center">
-  <img src="app/src/main/res/drawable-nodpi/ic_ps4icon.webp" alt="PKG BRIDGE" width="96">
+  <img src="app/src/main/res/drawable-nodpi/ic_ps4icon.webp" alt="PKG BRIDGE" width="128">
 </p>
 
 ## ¿Qué es PKG BRIDGE?
