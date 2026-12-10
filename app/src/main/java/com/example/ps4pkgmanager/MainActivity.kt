@@ -47,7 +47,7 @@ class Pkg(
 
 class NeedsBrowser : Exception()
 
-private enum class Conn { OFF, BUSY, ON }
+enum class Conn { OFF, BUSY, ON }
 
 private enum class Tone { INFO, OK, ERROR }
 
@@ -75,10 +75,16 @@ class MainActivity : Activity() {
     // Estado
     @Volatile private var run = 0          // identifica el envío vigente
     @Volatile private var connGen = 0      // identifica el intento de conexión vigente
-    private var conn = Conn.OFF
-    private var host = ""                  // IP de la consola conectada
+    private var conn: Conn
+        get() = ConnState.conn
+        set(v) { ConnState.conn = v }
+    private var host: String
+        get() = ConnState.host
+        set(v) { ConnState.host = v }
     private var sending = false
-    private var relay: ServerSocket? = null
+    private var relay: ServerSocket?
+        get() = ConnState.relay
+        set(v) { ConnState.relay = v }
     private var web: WebView? = null
     private val popups = mutableListOf<WebView>()   // pestañas de anuncios (ocultas)
     @Volatile private var referer: String? = null   // página desde la que se capturó la descarga
@@ -87,7 +93,9 @@ class MainActivity : Activity() {
     private var pendingDl: String? = null           // enlace capturado mientras se comprueba otro
     private var pendingMain = false
     private var pendingRef: String? = null
-    @Volatile private var resolved: Pkg? = null     // PKG ya comprobado, listo para enviar
+    private var resolved: Pkg?                            // PKG ya comprobado, listo para enviar
+        get() = ConnState.resolved
+        set(v) { ConnState.resolved = v }
     @Volatile private var resolving = false         // true mientras se prepara el enlace
     @Volatile private var resolveGen = 0            // identifica la preparación vigente
     @Volatile private var autoSend = false          // enviar en cuanto el enlace quede listo
@@ -304,11 +312,12 @@ class MainActivity : Activity() {
         val gen = connGen
         Thread {
             try {
-                loadPayload(target)
+                Console.loadPayload(this, target)
                 runOnUiThread {
                     if (gen == connGen) {
                         host = target
                         conn = Conn.ON
+                        KeepAliveService.start(this)
                         render()
                         if (resolved != null) say("Conectado. El enlace está listo: toca Enviar a PS4.", Tone.OK)
                         else say("Listo. Conectado y preparado.", Tone.OK)
@@ -335,10 +344,11 @@ class MainActivity : Activity() {
         connGen += 1
         run += 1
         autoSend = false
+        KeepAliveService.stop(this)
         relay?.close()
         relay = null
-        host = ""
-        conn = Conn.OFF
+        ConnState.clear()
+        ConnState.persist(this)
         sending = false
         progress.visibility = View.GONE
         progress.progress = 0
@@ -453,7 +463,7 @@ class MainActivity : Activity() {
         Thread {
             try {
                 say("Conectando con la PS4…")
-                loadPayload(target)
+                Console.loadPayload(this, target)
                 // El modo puente es el único modo: la PS4 descarga a través del celular, sin guardarse en él
                 val relayUrl = startRelay(pkg, target)
                 val body = JSONObject()
@@ -566,30 +576,6 @@ class MainActivity : Activity() {
         } finally {
             c.disconnect()
         }
-    }
-
-    private fun isOpen(ip: String, port: Int): Boolean = try {
-        Socket().use { it.connect(InetSocketAddress(ip, port), 1500) }
-        true
-    } catch (e: Exception) {
-        false
-    }
-
-    /** Envía el payload por el PayLoader (9090) si el servidor 12800 todavía no escucha. */
-    private fun loadPayload(ip: String) {
-        if (isOpen(ip, 12800)) return
-        val bytes = assets.open("rpi_payload.bin").use { it.readBytes() }
-        Socket().use { s ->
-            s.connect(InetSocketAddress(ip, 9090), 5000)
-            val out = s.getOutputStream()
-            out.write(bytes)
-            out.flush()
-        }
-        for (i in 0 until 10) {
-            Thread.sleep(1000)
-            if (isOpen(ip, 12800)) return
-        }
-        throw IllegalStateException("El payload no respondió en el puerto 12800.")
     }
 
     private fun post(ip: String, path: String, body: JSONObject): JSONObject {
@@ -891,11 +877,33 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        relay?.close()
+        // NO se cierra el relay ni se limpia la conexion: la Activity puede destruirse al
+        // cambiar de app y la conexion debe seguir viva. El servicio de keep-alive la
+        // sostiene; el estado queda en ConnState y se persiste en onPause.
         run += 1
         connGen += 1
         resolveGen += 1
         super.onDestroy()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ConnState.url = etUrl.text.toString().trim()
+        ConnState.persist(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (ConnState.restore(this)) {
+            if (etIp.text.toString().trim().isEmpty()) etIp.setText(host)
+            if (etUrl.text.toString().trim().isEmpty() && ConnState.url.isNotEmpty()) {
+                etUrl.setText(ConnState.url)
+            }
+            // El servicio verifica que 12800 siga vivo y recarga el payload si se cayó.
+            KeepAliveService.start(this)
+            render()
+            say("Conectado con $host.")
+        }
     }
 
     private fun shared(intent: Intent) {
