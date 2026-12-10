@@ -181,7 +181,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun setProgress(pct: Int) {
+    private fun updateProgress(pct: Int) {
         runOnUiThread {
             progress.visibility = View.VISIBLE
             progress.progress = pct
@@ -457,10 +457,10 @@ class MainActivity : Activity() {
             if (total > 0 && mine == run) {
                 val pct = (100L * done / total).toInt()
                 say("$id\nDescargando: $pct %")
-                setProgress(pct)
+                updateProgress(pct)
             }
             if (total > 0 && done >= total) {
-                setProgress(100)
+                updateProgress(100)
                 say("Descarga completa. Confirma la instalación en la PS4.", Tone.OK)
                 break
             }
