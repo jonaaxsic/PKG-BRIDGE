@@ -1,22 +1,44 @@
-# PKG-BRIDGE
+# PKG BRIDGE 🌉
 
-![PKG-BRIDGE](app/src/main/res/drawable-nodpi/ic_ps4icon.webp)
+<div align="center">
+  <img src="app/src/main/res/drawable-nodpi/ic_ps4icon.webp" alt="PKG BRIDGE" width="120">
+</div>
 
-PKG BRIDGE es un gestor de archivo PKG que sirve para instalar directamente en la consola. Funcionamiento: copiar un url, pegar dentro de la app, y gestionar las opciones de descarga (el archivo no queda en tu teléfono, solo se usa como puente entre el enlace de descargar y tu consola).
+## ¿Qué es PKG BRIDGE?
 
-Funciona con cualquier GoldHEN activo. Versión de Android soportada: compileSdk 35, minSdk 26.
+**PKG BRIDGE** es un gestor de archivos PKG que permite enviarlos directamente a una consola PS4 para su descarga e instalación mediante el payload.
 
-## Capturas
+La aplicación funciona como un puente entre el enlace de descarga y la consola:
 
-<p>
-  <img src="screenshots/app.jpeg" width="200">
-  <img src="screenshots/app-conectada.jpeg" width="200">
-  <img src="screenshots/app-enlacelisto.jpeg" width="200">
-  <img src="screenshots/app-descargando.jpeg" width="200">
-</p>
+1. Copia la URL del archivo PKG.
+2. Pégala dentro de PKG BRIDGE.
+3. Conecta la aplicación con tu PS4.
+4. Gestiona la descarga y envía la tarea a la consola.
+5. La PS4 descarga e instala el archivo.
+
+El archivo **no se guarda en el teléfono**. El teléfono solo actúa como puente entre el enlace y la consola.
+
+## Compatibilidad
+
+- Compatible con consolas PS4 que tengan **GoldHEN activo**.
+- Compatible con dispositivos Android **8.0 o superior**.
+- Requiere que el teléfono y la PS4 puedan comunicarse por la misma red.
+- Permite gestionar archivos PKG base, actualizaciones y DLC mediante una cola secuencial.
+
+## Vista previa
+
+Desplaza las capturas horizontalmente para ver el funcionamiento de la aplicación:
+
+<div align="center" style="display:flex; overflow-x:auto; gap:16px; padding:12px 0;">
+  <img src="screenshots/app.jpeg" alt="Pantalla principal de PKG BRIDGE" width="220">
+  <img src="screenshots/app-conectada.jpeg" alt="PKG BRIDGE conectado a la PS4" width="220">
+  <img src="screenshots/app-enlacelisto.jpeg" alt="Enlace PKG preparado" width="220">
+  <img src="screenshots/app-descargando.jpeg" alt="Descarga PKG en progreso" width="220">
+</div>
 
 ## Importante
 
-- La app es de código abierto.
-- No proporciona juegos, ni URLs de juegos, ni otro tipo de contenido.
-- Solo funciona como gestor de instalación; no es tienda.
+- PKG BRIDGE es un proyecto de código abierto.
+- La aplicación no proporciona juegos, enlaces de juegos ni ningún otro tipo de contenido.
+- No es una tienda ni un catálogo de contenido.
+- Solo funciona como gestor y puente de instalación para archivos PKG proporcionados por el usuario.
