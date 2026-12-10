@@ -119,7 +119,7 @@ class MainActivity : Activity() {
                 color = getColor(R.color.off)
                 tvPill.text = "Desconectado"
                 tvIpLine.text = "Sin conexión"
-                tvLink.text = "Cada consola tiene su propia IP: escríbela y conecta."
+                tvLink.text = "Ingresa la IP de tu consola."
                 tvConnect.text = "Conectar"
                 ivConnect.setImageResource(R.drawable.ic_plug)
                 btnConnect.setBackgroundResource(R.drawable.bg_btn_primary)
