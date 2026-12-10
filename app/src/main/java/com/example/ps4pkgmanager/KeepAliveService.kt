@@ -70,7 +70,7 @@ class KeepAliveService : Service() {
         }
         return if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_app_logo)
+                .setSmallIcon(R.drawable.ic_ps4icon)
                 .setContentTitle("PKG BRIDGE")
                 .setContentText("Conectado con ${ConnState.host}. La descarga sigue en la consola.")
                 .setOngoing(true)
@@ -79,7 +79,7 @@ class KeepAliveService : Service() {
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-                .setSmallIcon(R.drawable.ic_app_logo)
+                .setSmallIcon(R.drawable.ic_ps4icon)
                 .setContentTitle("PKG BRIDGE")
                 .setContentText("Conectado con ${ConnState.host}. La descarga sigue en la consola.")
                 .setOngoing(true)
@@ -107,3 +107,4 @@ class KeepAliveService : Service() {
         }
     }
 }
+
