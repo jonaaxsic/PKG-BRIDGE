@@ -1,8 +1,8 @@
-# PKG BRIDGE 🌉
+<h1 align="center">PKG BRIDGE 🌉</h1>
 
-<div align="center">
-  <img src="app/src/main/res/drawable-nodpi/ic_ps4icon.webp" alt="PKG BRIDGE" width="120">
-</div>
+<p align="center">
+  <img src="app/src/main/res/drawable-nodpi/ic_ps4icon.webp" alt="PKG BRIDGE" width="96">
+</p>
 
 ## ¿Qué es PKG BRIDGE?
 
@@ -29,12 +29,14 @@ El archivo **no se guarda en el teléfono**. El teléfono solo actúa como puent
 
 Desplaza las capturas horizontalmente para ver el funcionamiento de la aplicación:
 
-<div align="center" style="display:flex; overflow-x:auto; gap:16px; padding:12px 0;">
-  <img src="screenshots/app.jpeg" alt="Pantalla principal de PKG BRIDGE" width="220">
-  <img src="screenshots/app-conectada.jpeg" alt="PKG BRIDGE conectado a la PS4" width="220">
-  <img src="screenshots/app-enlacelisto.jpeg" alt="Enlace PKG preparado" width="220">
-  <img src="screenshots/app-descargando.jpeg" alt="Descarga PKG en progreso" width="220">
-</div>
+<table>
+  <tr>
+    <td><img src="screenshots/app.jpeg" alt="Pantalla principal de PKG BRIDGE" width="180"></td>
+    <td><img src="screenshots/app-conectada.jpeg" alt="PKG BRIDGE conectado a la PS4" width="180"></td>
+    <td><img src="screenshots/app-enlacelisto.jpeg" alt="Enlace PKG preparado" width="180"></td>
+    <td><img src="screenshots/app-descargando.jpeg" alt="Descarga PKG en progreso" width="180"></td>
+  </tr>
+</table>
 
 ## Importante
 
