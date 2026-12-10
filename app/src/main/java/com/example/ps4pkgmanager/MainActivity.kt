@@ -146,10 +146,15 @@ class MainActivity : Activity() {
                 autoSend = false
                 etUrl.removeCallbacks(resolveRunnable)
                 refreshSend()
-                // Pegar (varios caracteres de golpe) o compartir prepara el enlace solo; teclear no
+                // Se prepara solo si el texto es un enlace, sin mirar count/before: importa que la
+                // URL este completa, no como llego. Cualquier cambio reprograma con debounce de
+                // 600 ms, asi teclear o pegar sobre texto viejo siempre termina preparando.
                 val text = t?.toString()?.trim().orEmpty()
-                if (before == 0 && count >= 10 && text.startsWith("http")) {
+                if (text.startsWith("http") && text.length >= 10) {
+                    say("Preparando el enlace…")
                     etUrl.postDelayed(resolveRunnable, 600)
+                } else if (text.isNotEmpty()) {
+                    say("Pega el enlace del PKG.")
                 }
             }
         })
@@ -253,6 +258,10 @@ class MainActivity : Activity() {
         } else {
             etUrl.setText(text)
             etUrl.setSelection(text.length)
+            // Preparar aqui mismo: no depender del watcher ni de su condicion, para que Pegar
+            // siempre produzca una accion visible aunque el campo ya tuviera una URL.
+            etUrl.removeCallbacks(resolveRunnable)
+            resolve()
         }
     }
 
@@ -339,9 +348,21 @@ class MainActivity : Activity() {
 
     // ───────────────────────── Envío (siempre en modo puente) ─────────────────────────
 
+    /**
+     * Devuelve true si el resultado de `resolve()` quedó obsoerto (otro cambio de texto o una
+     * preparación más reciente tomó el control). En ese caso deja el estado coherente: sin esto
+     * el botón se quedaba deshabilitado y el mensaje en "Preparando el enlace…" para siempre.
+     */
+    private fun discardIfStale(gen: Int): Boolean {
+        if (gen == resolveGen) return false
+        resolving = false
+        autoSend = false
+        refreshSend()
+        return true
+    }
+
     /** Paso 1: resuelve el enlace (verificación, anuncios, redirecciones) y comprueba que sea un PKG. */
-    private fun resolve(fromBrowser: Boolean = false, linkOverride: String? = null) {
-        val link = linkOverride ?: directDrive(etUrl.text.toString().trim())
+    private fun resolve(fromBrowser: Boolean = false, linkOverride: String? = null) {        val link = linkOverride ?: directDrive(etUrl.text.toString().trim())
         if (!link.startsWith("http")) {
             autoSend = false
             say("Pega el enlace del PKG.", Tone.ERROR)
@@ -359,7 +380,7 @@ class MainActivity : Activity() {
             try {
                 val pkg = inspect(link)
                 runOnUiThread {
-                    if (gen != resolveGen) return@runOnUiThread
+                    if (discardIfStale(gen)) return@runOnUiThread
                     resolving = false
                     resolved = pkg
                     refreshSend()
@@ -378,7 +399,7 @@ class MainActivity : Activity() {
                 }
             } catch (e: NeedsBrowser) {
                 runOnUiThread {
-                    if (gen != resolveGen) return@runOnUiThread
+                    if (discardIfStale(gen)) return@runOnUiThread
                     resolving = false
                     refreshSend()
                     if (fromBrowser) {
@@ -394,7 +415,7 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    if (gen != resolveGen) return@runOnUiThread
+                    if (discardIfStale(gen)) return@runOnUiThread
                     resolving = false
                     autoSend = false
                     refreshSend()
