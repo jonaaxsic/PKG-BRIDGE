@@ -52,7 +52,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="PS4 Transfer"
+                        android:text="PKG BRIDGE"
                         android:textColor="@color/text_primary"
                         android:textSize="26sp"
                         android:textStyle="bold" />
@@ -92,10 +92,11 @@
                     android:orientation="horizontal">
 
                     <ImageView
-                        android:layout_width="104dp"
-                        android:layout_height="62dp"
+                        android:layout_width="76dp"
+                        android:layout_height="76dp"
                         android:contentDescription="@null"
-                        android:src="@drawable/ic_console" />
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ps4_console" />
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -104,13 +105,12 @@
                         android:layout_weight="1"
                         android:orientation="vertical">
 
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="PlayStation 4"
-                            android:textColor="@color/text_primary"
-                            android:textSize="22sp"
-                            android:textStyle="bold" />
+                        <ImageView
+                            android:layout_width="97dp"
+                            android:layout_height="22dp"
+                            android:contentDescription="@null"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/ps4_title" />
 
                         <TextView
                             android:id="@+id/tvIpLine"
@@ -416,7 +416,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
                 android:gravity="center"
-                android:text="PS4 Transfer · v0.5"
+                android:text="PKG BRIDGE V0.1"
                 android:textColor="@color/text_hint"
                 android:textSize="12sp" />
         </LinearLayout>

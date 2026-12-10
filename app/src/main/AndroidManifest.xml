@@ -3,7 +3,7 @@
 
     <application
         android:icon="@mipmap/ic_launcher"
-        android:label="PS4 Transfer"
+        android:label="PKG BRIDGE"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true">
         <activity
