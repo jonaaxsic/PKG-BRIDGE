@@ -2,6 +2,21 @@
 
 ![PKG-BRIDGE](app/src/main/res/drawable-nodpi/ic_ps4icon.webp)
 
-App que envía un PKG a la PS4 por payload (GoldHEN PayLoader 9090 + servidor 12800). Se copia la URL, se pega en la app y se gestiona la descarga; el archivo no se guarda en el teléfono, pasa por el payload de la consola, y la consola se encarga de descargar e instalarar el archivo.
+PKG BRIDGE es un gestor de archivo PKG que sirve para instalar directamente en la consola. Funcionamiento: copiar un url, pegar dentro de la app, y gestionar las opciones de descarga (el archivo no queda en tu teléfono, solo se usa como puente entre el enlace de descargar y tu consola).
 
-No está permitido su mal uso o copia.
+Funciona con cualquier GoldHEN activo. Versión de Android soportada: compileSdk 35, minSdk 26.
+
+## Capturas
+
+<p>
+  <img src="screenshots/app.jpeg" width="200">
+  <img src="screenshots/app-conectada.jpeg" width="200">
+  <img src="screenshots/app-enlacelisto.jpeg" width="200">
+  <img src="screenshots/app-descargando.jpeg" width="200">
+</p>
+
+## Importante
+
+- La app es de código abierto.
+- No proporciona juegos, ni URLs de juegos, ni otro tipo de contenido.
+- Solo funciona como gestor de instalación; no es tienda.
