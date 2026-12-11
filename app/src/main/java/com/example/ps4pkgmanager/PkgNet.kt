@@ -26,6 +26,23 @@ object PkgNet {
     }
 
     /**
+     * URL que se entrega a la PS4 en modo directo. La consola valida la extension de la URL
+     * completa: si no termina en `.pkg` responde CE-32942 ("The extension of the URL...").
+     * Una URL firmada `.../juego.pkg?token=...&expires=...` no termina en `.pkg`, asi que se
+     * agrega el fragmento `#game.pkg`: los clientes HTTP no lo envian al servidor, pero la URL
+     * que ve la consola si termina en `.pkg`. En V0.9 el relay ocultaba esto sirviendo siempre
+     * `http://<celular>:<puerto>/game.pkg`.
+     */
+    fun ps4DirectUrl(link: String): String {
+        val sinFragmento = link.substringBefore('#')
+        return if (sinFragmento.endsWith(".pkg", ignoreCase = true)) {
+            sinFragmento
+        } else {
+            "$sinFragmento#game.pkg"
+        }
+    }
+
+    /**
      * Abre el enlace como lo haria el navegador: mismo User-Agent, cookies del WebView (cf_clearance,
      * sesion) y Referer. Sigue las redirecciones a mano (incluido http<->https) y reenvia las cookies
      * que correspondan a cada salto.
@@ -109,6 +126,10 @@ object PkgNet {
         val c = open(link, "bytes=0-127", ref, agent, cookies = cookies)
         try {
             val code = c.responseCode
+            // Un 404 es una URL inexistente o cortada al borrar: nunca debe abrir el navegador.
+            if (code == 404 || code == 410) {
+                throw IllegalStateException("El servidor respondió $code (${c.contentType}): la URL parece incompleta.")
+            }
             if (isChallenge(c, code)) throw NeedsBrowser()
             if (code != 206 && code != 200) {
                 throw IllegalStateException("El servidor respondio $code (${c.contentType}).")

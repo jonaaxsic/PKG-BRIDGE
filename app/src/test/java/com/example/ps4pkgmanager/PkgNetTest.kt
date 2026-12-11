@@ -132,7 +132,8 @@ class PkgNetTest {
 
     @Test
     fun `inspect rejects http errors`() {
-        server.handler = { Res(404, body = "not found".toByteArray()) }
+        // 404 con cuerpo HTML (una URL cortada al borrar): error claro, nunca abrir el navegador.
+        server.handler = { Res(404, mapOf("Content-Type" to "text/html; charset=UTF-8"), "not found".toByteArray()) }
 
         assertThrows(IllegalStateException::class.java) {
             PkgNet.inspect("${server.base}/gone", null, "UA") { null }
@@ -218,6 +219,22 @@ class PkgNetTest {
         server.handler = { Res(206, mapOf("Content-Range" to "bytes 0-127/1000"), ByteArray(128)) }
 
         assertFalse(PkgNet.probeDirect("${server.base}/fake", "UA"))
+    }
+
+    @Test fun ps4DirectUrlEndsInPkgForConsole() {
+        // URL firmada de MoCha: termina en .pkg en el path pero lleva query -> CE-32942 sin el fragmento.
+        val firmada = "https://stor3.zeppla.online/abc/%5BSuperPSX%5D-Dragon.Ball.Xenoverse.2-PS4.pkg" +
+            "?token=SlqTdPu&expires=1797097894"
+        val directa = PkgNet.ps4DirectUrl(firmada)
+        assertTrue(directa.endsWith(".pkg"))
+        assertEquals("$firmada#game.pkg", directa)
+        // URL limpia ya terminada en .pkg queda igual.
+        assertEquals("http://192.168.1.50:9999/game.pkg", PkgNet.ps4DirectUrl("http://192.168.1.50:9999/game.pkg"))
+        // Enlace sin extension de paquete (Drive): se le agrega el fragmento.
+        assertEquals(
+            "https://drive.usercontent.google.com/download?id=12345678901234567890&export=download&confirm=t#game.pkg",
+            PkgNet.ps4DirectUrl(PkgNet.directDrive("https://drive.google.com/file/d/12345678901234567890/view"))
+        )
     }
 
     /** Cabecera PKG sintetica con el mismo layout que lee `inspect()`: magic, id, tipo y patch. */

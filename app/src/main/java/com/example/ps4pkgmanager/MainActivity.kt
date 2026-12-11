@@ -197,7 +197,11 @@ class MainActivity : Activity() {
                 // URL este completa, no como llego. Cualquier cambio reprograma con debounce de
                 // 600 ms, asi teclear o pegar sobre texto viejo siempre termina preparando.
                 val text = t?.toString()?.trim().orEmpty()
-                if (text.startsWith("http") && text.length >= 10) {
+                if (text.isEmpty()) {
+                    // Campo limpio: no preparar nada ni abrir el navegador con una URL cortada.
+                    progress.visibility = View.GONE
+                    say("Campo limpio. Pega la URL del PKG o entra por el navegador.")
+                } else if (text.startsWith("http") && text.length >= 10) {
                     say("Preparando el enlace…")
                     etUrl.postDelayed(resolveRunnable, 600)
                 } else if (text.isNotEmpty()) {
@@ -523,6 +527,11 @@ class MainActivity : Activity() {
                     if (discardIfStale(gen)) return@runOnUiThread
                     resolving = false
                     refreshSend()
+                    // El campo pudo borrarse o cambiar mientras se preparaba: no abrir el
+                    // navegador con una URL vieja o cortada (eso cargaba un 404).
+                    if (!fromBrowser && directDrive(etUrl.text.toString().trim()) != link) {
+                        return@runOnUiThread
+                    }
                     if (fromBrowser) {
                         autoSend = false
                         say(
@@ -623,7 +632,9 @@ class MainActivity : Activity() {
                 val urlToSend = if (direct) {
                     relay?.close()
                     relay = null
-                    pkg.url
+                    // La consola exige que la URL termine en .pkg (CE-32942): se entrega la
+                    // URL directa con el fragmento que la deja terminada en .pkg.
+                    PkgNet.ps4DirectUrl(pkg.url)
                 } else {
                     startRelay(pkg, target)
                 }
@@ -1005,8 +1016,22 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    /** Una URL solo abre el navegador si es http(s) completa y con host; si no, es un resto al borrar. */
+    private fun isUsableUrl(link: String): Boolean {
+        if (!link.startsWith("http")) return false
+        return try {
+            URL(link).host.isNotEmpty()
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     /** Abre la página para capturar el enlace de descarga real; no guarda nada en el celular. */
     private fun browse(link: String) {
+        if (!isUsableUrl(link)) {
+            say("Enlace no válido. Pega la URL completa del PKG.", Tone.ERROR)
+            return
+        }
         say("Es una página. Completa la verificación si aparece y toca Descargar. Si abre anuncios, vuelve a tocar Descargar hasta que empiece la descarga.")
         captured = false
         referer = link
@@ -1051,6 +1076,10 @@ class MainActivity : Activity() {
      * La forma principal (pegar un enlace) no cambia: esto es una entrada adicional.
      */
     private fun openBrowser(url: String = BrowserScreen.SUPERPSX_HOME) {
+        if (!isUsableUrl(url)) {
+            say("Enlace no válido. Pega la URL completa del PKG.", Tone.ERROR)
+            return
+        }
         currentFocus?.clearFocus()
         (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
             ?.hideSoftInputFromWindow(root.windowToken, 0)

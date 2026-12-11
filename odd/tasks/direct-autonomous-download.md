@@ -79,3 +79,30 @@ red sigue siendo error real.
 L10 - Verificacion final: `gradle test assembleRelease` -> BUILD SUCCESSFUL, 44 tests, 0 fallos.
 APK PKG-BRIDGE-V1.0.apk SHA256 BB1FB178271368F5CC2BCBF120772F8D0EF0A3833E3BE989FC49A9ACBD7B7603.
 No publicado.
+
+L11 - CE-32942 al descargar directo desde MoCha (Dragon Ball Xenoverse 2, enlace
+`https://mocha.my/share/55vTsiOXwc9jm617jSbEVp2215fzwcUC`): CE-32942-0 es "The extension of the
+URL specified with 'Download a Package' > 'Package URL' or the extension of content_url...".
+La cadena se mantiene (SuperPSX -> MoCha sigue siendo la unica forma de obtener el enlace); el
+problema es la URL que termina en la consola: la URL firmada termina en `.pkg?token=...&expires=...`
+y no en `.pkg`, por eso la consola la rechaza. En V0.9 el relay lo ocultaba porque siempre servia
+`http://<celular>:<puerto>/game.pkg`. Correccion: `PkgNet.ps4DirectUrl()` entrega la URL directa con
+el fragmento `#game.pkg` (no viaja al servidor) para que la URL que ve la PS4 termine en `.pkg`;
+`send()` la usa solo en modo directo y el relay queda intacto como respaldo. La descarga sigue
+autonoma: si el telefono se desconecta, la consola continua sola.
+
+L12 - Limpieza del campo de URL: al borrar el texto, una URL cortada (>=10 caracteres con http)
+disparaba `resolve()` y, al pedir verificacion, abria el navegador con esa URL cortada (404).
+Correccion: seleccionar todo y borrar con el teclado deja el campo limpio sin abrir nada (el campo
+vacio cancela lo pendiente); `resolve()` descarta el resultado si el campo cambio o se vacio en el
+intermedio; `browse()` y `openBrowser()` validan que la URL sea http completa con host antes de
+abrir; y `inspect()` trata un 404/410 como error de URL incompleta, nunca como NeedsBrowser.
+
+L13 - Verificacion en la consola real (2026-12-11): el payload en 10.122.4.233:12800 acepto la
+instalacion directa con la URL firmada terminada en `#game.pkg` (task_id 268435651, content_id
+UP0700-CUSA05350_00-DRAGONBALLXV2000, 12246974464 bytes) y `get_task_progress` reporto
+transferencia creciente con error 0: sin CE-32942 y la consola descarga sola desde el anfitrion,
+sin el relay del telefono. El share original de MoCha habia expirado (410 "Share link has
+expired"); se uso el enlace `/go/mocha/...` de la misma pagina `/dll-dbx2de/`, que resuelve al
+mismo PKG. Compilacion final sobre el codigo definitivo: `gradle test assembleRelease` BUILD
+SUCCESSFUL, versionCode 12.
