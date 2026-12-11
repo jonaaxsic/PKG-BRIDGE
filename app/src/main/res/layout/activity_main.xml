@@ -530,11 +530,12 @@
             </LinearLayout>
 
             <TextView
+                android:id="@+id/tvVersion"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
                 android:gravity="center"
-                android:text="PKG BRIDGE V0.5"
+                android:text="PKG BRIDGE"
                 android:textColor="@color/text_primary"
                 android:textSize="12sp" />
         </LinearLayout>

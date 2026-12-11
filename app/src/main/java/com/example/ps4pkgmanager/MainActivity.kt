@@ -81,6 +81,7 @@ class MainActivity : Activity() {
     private lateinit var ivStatus: ImageView
     private lateinit var tvStatus: TextView
     private lateinit var btnBrowser: View
+    private lateinit var tvVersion: TextView
 
     // Estado
     @Volatile private var run = 0          // identifica el envío vigente
@@ -148,6 +149,8 @@ class MainActivity : Activity() {
         ivStatus = findViewById(R.id.ivStatus)
         tvStatus = findViewById(R.id.tvStatus)
         btnBrowser = findViewById(R.id.btnBrowser)
+        tvVersion = findViewById(R.id.tvVersion)
+        tvVersion.text = "PKG BRIDGE V" + (packageManager.getPackageInfo(packageName, 0).versionName ?: "")
 
         applyInsets(root, scroll)
 

@@ -1,34 +1,143 @@
-name: Build APK V0.5
+name: Build and Release APK
 
+# Cada push a main compila, sube la version, crea el tag y publica la release con el APK.
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: build-release-main
+  cancel-in-progress: false
+
 jobs:
-  build:
+  release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-      - name: Compilar
+
+      - name: Calcular version, cambios y notas
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Trabajar siempre sobre el ultimo main para que dos builds seguidos no choquen.
+          git fetch origin main
+          git checkout -B main origin/main
+
+          FILE="app/build.gradle.kts"
+          CURRENT_CODE=$(sed -nE 's/.*versionCode *= *([0-9]+).*/\1/p' "$FILE" | head -n1)
+          CURRENT_NAME=$(sed -nE 's/.*versionName *= *"([^"]+)".*/\1/p' "$FILE" | head -n1)
+          if [ -z "$CURRENT_CODE" ] || [ -z "$CURRENT_NAME" ]; then
+            echo "No se pudo leer versionCode/versionName de $FILE" >&2
+            exit 1
+          fi
+
+          MAJOR="${CURRENT_NAME%%.*}"
+          REST="${CURRENT_NAME#*.}"
+          MINOR="${REST%%.*}"
+          NEXT_NAME="${MAJOR}.$((10#$MINOR + 1))"
+          NEXT_CODE=$((CURRENT_CODE + 1))
+          TAG="PKG-BRIDGE-V${NEXT_NAME}"
+
+          # Cambios desde el release anterior, sin el propio commit de version.
+          PREV_TAG=$(git tag --list 'PKG-BRIDGE-V*' --sort=-v:refname | head -n1 || true)
+          if [ -n "${PREV_TAG:-}" ]; then
+            CHANGES=$(git log --no-merges --pretty=format:'- %s (`%h`)' "${PREV_TAG}..HEAD" | awk '!/^- chore\(release\):/' || true)
+            COMPARE="https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
+          else
+            CHANGES=$(git log --no-merges --pretty=format:'- %s (`%h`)' -20 | awk '!/^- chore\(release\):/' || true)
+            COMPARE=""
+          fi
+          if [ -z "${CHANGES:-}" ]; then
+            CHANGES="- Sin cambios de codigo en este build."
+          fi
+
+          # El bump se aplica antes de compilar: el APK sale con la version nueva.
+          sed -i -E "s/versionCode *= *[0-9]+/versionCode = ${NEXT_CODE}/" "$FILE"
+          sed -i -E "s/versionName *= *\"[^\"]+\"/versionName = \"${NEXT_NAME}\"/" "$FILE"
+          grep -E 'version(Code|Name)' "$FILE"
+
+          {
+            echo "## PKG-BRIDGE V${NEXT_NAME}"
+            echo ""
+            echo "### Cambios incluidos"
+            echo ""
+            echo "${CHANGES}"
+            echo ""
+            if [ -n "$COMPARE" ]; then
+              echo "**Comparacion completa**: ${COMPARE}"
+              echo ""
+            fi
+          } > release-notes.md
+
+          echo "name=${NEXT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "code=${NEXT_CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Compilar APK
         run: gradle assembleRelease
-      - name: Renombrar
-        run: cp app/build/outputs/apk/release/app-release.apk PKG-BRIDGE-V0.5.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: PKG-BRIDGE-V0.5
-          path: PKG-BRIDGE-V0.5.apk
+
+      - name: Preparar APK y completar notas
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="PKG-BRIDGE-V${{ steps.version.outputs.name }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          SIZE=$(stat -c%s "$APK")
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          {
+            echo "### APK"
+            echo ""
+            echo "- Archivo: \`${APK}\`"
+            echo "- Version: \`${{ steps.version.outputs.name }}\` (versionCode ${{ steps.version.outputs.code }})"
+            echo "- Tamano: ${SIZE} bytes"
+            echo "- SHA-256: \`${SHA}\`"
+          } >> release-notes.md
+          cat release-notes.md
+
+      - name: Commit del bump y tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/build.gradle.kts
+          git commit -m "chore(release): PKG-BRIDGE V${{ steps.version.outputs.name }} [skip ci]"
+          git tag "${{ steps.version.outputs.tag }}"
+          git push origin HEAD:main
+          git push origin "${{ steps.version.outputs.tag }}"
+
       - name: Publicar release
-        if: startsWith(github.ref, 'refs/tags/')
-        run: gh release create "$GITHUB_REF_NAME" PKG-BRIDGE-V0.5.apk --title "$GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" \
+            "PKG-BRIDGE-V${{ steps.version.outputs.name }}.apk" \
+            --title "PKG-BRIDGE V${{ steps.version.outputs.name }}" \
+            --notes-file release-notes.md \
+            --latest
+
+      - name: Guardar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PKG-BRIDGE-V${{ steps.version.outputs.name }}
+          path: PKG-BRIDGE-V${{ steps.version.outputs.name }}.apk
