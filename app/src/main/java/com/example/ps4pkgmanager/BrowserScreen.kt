@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -26,10 +27,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import java.net.URLEncoder
 
@@ -61,7 +62,12 @@ class BrowserScreen(
     private var closed = true
     private var screen: FrameLayout? = null
 
-    private lateinit var tabsRow: LinearLayout
+    private lateinit var tabCounter: TextView
+    private lateinit var counterBox: FrameLayout
+    private lateinit var switcher: FrameLayout
+    private lateinit var tabGrid: LinearLayout
+    private lateinit var switcherCount: TextView
+    private var switcherOpen = false
     private lateinit var content: FrameLayout
     private lateinit var address: EditText
     private lateinit var progress: ProgressBar
@@ -110,6 +116,10 @@ class BrowserScreen(
     /** Devuelve true si el boton Atras fue consumido por el navegador. */
     fun handleBack(): Boolean {
         if (!isOpen) return false
+        if (switcherOpen) {
+            hideTabSwitcher()
+            return true
+        }
         val tab = active
         if (tab != null && tab.web.canGoBack()) {
             tab.web.goBack()
@@ -126,6 +136,7 @@ class BrowserScreen(
     fun close() {
         if (closed) return
         closed = true
+        switcherOpen = false
         flushCookies()
         destroyTabs()
         screen = null
@@ -136,6 +147,7 @@ class BrowserScreen(
     fun destroy() {
         if (closed) return
         closed = true
+        switcherOpen = false
         flushCookies()
         destroyTabs()
         screen = null
@@ -193,94 +205,50 @@ class BrowserScreen(
 
     private fun buildUi() {
         val ctx = activity
-        val root = FrameLayout(ctx).apply { setBackgroundColor(ctx.getColor(R.color.br_bg)) }
+        val root = FrameLayout(ctx).apply { setBackgroundColor(ctx.getColor(R.color.br_surface_bar)) }
         screen = root
 
         val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         root.addView(column, FrameLayout.LayoutParams(match, match))
 
-        // Fila superior tipo Chrome/Mozilla: Inicio, pestañas, nueva pestaña, contador y menú.
+        // Barra unica tipo Chrome movil: Inicio, direccion, nueva pestaña, contador y menu.
         val top = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(8), dp(6), dp(6), dp(6))
+            setBackgroundColor(ctx.getColor(R.color.br_surface_bar))
         }
 
         val btnHome = iconGlyph(R.drawable.ic_br_home) {
             (active ?: newTab()).web.loadUrl(SUPERPSX_HOME)
+        }.apply {
+            contentDescription = "Inicio"
+            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
-        top.addView(btnHome, LinearLayout.LayoutParams(dp(36), dp(36)))
+        top.addView(btnHome, LinearLayout.LayoutParams(dp(40), dp(40)))
 
-        val tabsScroll = HorizontalScrollView(ctx).apply {
-            isHorizontalScrollBarEnabled = false
-            isFillViewport = false
-        }
-        tabsRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        tabsScroll.addView(tabsRow, FrameLayout.LayoutParams(wrap, match))
-        top.addView(
-            tabsScroll,
-            LinearLayout.LayoutParams(0, dp(36), 1f).apply {
-                marginStart = dp(6)
-                marginEnd = dp(6)
-            }
-        )
-
-        val btnPlus = iconGlyph(R.drawable.ic_br_plus) {
-            newTab().web.loadUrl(SUPERPSX_HOME)
-        }.apply { setBackgroundResource(R.drawable.bg_br_circle) }
-        top.addView(btnPlus, LinearLayout.LayoutParams(dp(36), dp(36)))
-
-        val tabCounter = label("1", 13f, ctx.getColor(R.color.br_icon), true, Gravity.CENTER).apply {
-            setBackgroundResource(R.drawable.bg_br_counter)
-        }
-        top.addView(tabCounter, LinearLayout.LayoutParams(dp(32), dp(32)).apply {
-            marginStart = dp(6)
-        })
-
-        val btnMore = iconGlyph(R.drawable.ic_br_more) {
-            showBrowserMenu(top)
-        }
-        top.addView(btnMore, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
-            marginStart = dp(4)
-        })
-
-        tabsRow.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
-            override fun onChildViewAdded(parent: View, child: View) {
-                tabCounter.text = tabsRow.childCount.toString()
-            }
-            override fun onChildViewRemoved(parent: View, child: View) {
-                tabCounter.text = tabsRow.childCount.toString()
-            }
-        })
-
-        column.addView(top, LinearLayout.LayoutParams(match, wrap))
-
-        // Barra de dirección completa tipo Chrome/Mozilla.
+        // La direccion ocupa el centro y es la unica barra de URL del navegador.
         val addressPill = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, dp(8), 0)
+            setPadding(dp(10), 0, dp(6), 0)
             setBackgroundResource(R.drawable.bg_br_address)
         }
-
-        val lock = ImageView(ctx).apply {
+        addressPill.addView(ImageView(ctx).apply {
             setImageResource(R.drawable.ic_br_lock)
-        }
-        addressPill.addView(lock, LinearLayout.LayoutParams(dp(18), dp(18)))
+            contentDescription = null
+        }, LinearLayout.LayoutParams(dp(14), dp(14)))
 
         address = EditText(ctx).apply {
             setSingleLine(true)
-            textSize = 16f
+            textSize = 14f
             setTextColor(ctx.getColor(R.color.text_primary))
             setHintTextColor(ctx.getColor(R.color.br_hint))
             hint = "Buscar o ingresar URL"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             background = null
-            setPadding(dp(8), 0, dp(8), 0)
+            setPadding(dp(6), 0, dp(6), 0)
             setOnEditorActionListener { _, action, _ ->
                 if (action == EditorInfo.IME_ACTION_GO || action == EditorInfo.IME_ACTION_DONE) {
                     navigateFromAddress()
@@ -290,16 +258,54 @@ class BrowserScreen(
                 }
             }
         }
-        addressPill.addView(address, LinearLayout.LayoutParams(0, dp(42), 1f))
+        addressPill.addView(address, LinearLayout.LayoutParams(0, match, 1f))
 
-        reloadBtn = iconGlyph(R.drawable.ic_br_refresh) { reloadOrStop() }
+        reloadBtn = iconGlyph(R.drawable.ic_br_refresh) { reloadOrStop() }.apply {
+            contentDescription = "Recargar"
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+        }
         addressPill.addView(reloadBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
 
-        column.addView(addressPill, LinearLayout.LayoutParams(match, dp(42)).apply {
-            marginStart = dp(8)
-            marginEnd = dp(8)
-            bottomMargin = dp(4)
+        top.addView(addressPill, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+            marginStart = dp(4)
+            marginEnd = dp(6)
         })
+
+        val btnPlus = iconGlyph(R.drawable.ic_br_plus) {
+            newTab().web.loadUrl(SUPERPSX_HOME)
+        }.apply {
+            contentDescription = "Nueva pestaña"
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        top.addView(btnPlus, LinearLayout.LayoutParams(dp(38), dp(38)))
+
+        // El contador abre el selector; la caja de 40 dp amplia el area de toque.
+        tabCounter = label("1", 12f, ctx.getColor(R.color.br_icon), true, Gravity.CENTER).apply {
+            setBackgroundResource(R.drawable.bg_br_counter)
+            isClickable = false
+        }
+        counterBox = FrameLayout(ctx).apply {
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Pestañas: 1"
+            setOnClickListener { showTabSwitcher() }
+        }
+        counterBox.addView(tabCounter, FrameLayout.LayoutParams(dp(30), dp(30)).apply {
+            gravity = Gravity.CENTER
+        })
+        top.addView(counterBox, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+            marginStart = dp(2)
+        })
+
+        val btnMore = iconGlyph(R.drawable.ic_br_more) {
+            showBrowserMenu(top)
+        }.apply {
+            contentDescription = "Mas opciones"
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+        }
+        top.addView(btnMore, LinearLayout.LayoutParams(dp(36), dp(36)))
+
+        column.addView(top, LinearLayout.LayoutParams(match, wrap))
 
         val dividerBox = FrameLayout(ctx).apply { setBackgroundColor(ctx.getColor(R.color.br_divider)) }
         progress = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -345,7 +351,11 @@ class BrowserScreen(
 
         // Barra inferior flotante eliminada: no pertenece al navegador ni aporta navegación aquí.
 
-        applyInsets(root, column)
+        // Selector de pestañas: overlay sobre toda la pantalla.
+        switcher = buildTabSwitcher(ctx)
+        root.addView(switcher, FrameLayout.LayoutParams(match, match))
+
+        applyInsets(root, column, switcher)
         activity.setContentView(root)
     }
 
@@ -397,77 +407,266 @@ class BrowserScreen(
         configure(web)
         tabs.add(tab)
         content.addView(web, FrameLayout.LayoutParams(match, match))
-        buildStrip(tab)
         select(tab)
+        updateTabCounter()
+        if (switcherOpen) rebuildTabGrid()
         return tab
-    }
-
-    private fun buildStrip(tab: Tab) {
-        val chip = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), 0, dp(4), 0)
-            setBackgroundResource(R.drawable.bg_br_tab_inactive)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { select(tab) }
-        }
-        val cloud = ImageView(activity).apply {
-            setImageResource(R.drawable.ic_br_cloud_download)
-        }
-        chip.addView(cloud, LinearLayout.LayoutParams(dp(14), dp(14)))
-        val title = TextView(activity).apply {
-            textSize = 12f
-            setTextColor(activity.getColor(R.color.text_primary))
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(126)
-            text = "Nueva pestaña"
-            setPadding(dp(6), 0, 0, 0)
-        }
-        chip.addView(title, LinearLayout.LayoutParams(wrap, wrap))
-        val close = ImageView(activity).apply {
-            setImageResource(R.drawable.ic_br_close)
-            setOnClickListener { closeTab(tab) }
-        }
-        chip.addView(close, LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(4) })
-        tabsRow.addView(chip, LinearLayout.LayoutParams(wrap, dp(34)).apply { marginEnd = dp(4) })
-        tab.strip = chip
-        tab.titleView = title
     }
 
     private fun select(tab: Tab) {
         active = tab
         tabs.forEach {
-            it.web.visibility = if (it === tab) View.VISIBLE else View.GONE
-            it.strip?.setBackgroundResource(if (it === tab) R.drawable.bg_br_tab_active else R.drawable.bg_br_tab_inactive)
+            // INVISIBLE conserva el layout para poder tomar la miniatura del selector.
+            it.web.visibility = if (it === tab) View.VISIBLE else View.INVISIBLE
         }
         syncAddress(tab.docUrl)
         refreshConn()
+        if (switcherOpen) rebuildTabGrid()
     }
 
     private fun closeTab(tab: Tab) {
         if (!tabs.remove(tab)) return
-        tab.strip?.let { tabsRow.removeView(it) }
         content.removeView(tab.web)
         tab.web.stopLoading()
         tab.web.destroy()
+        tab.thumb?.recycle()
+        tab.thumb = null
         if (active === tab) {
             active = null
             val next = tabs.lastOrNull()
             if (next != null) select(next) else close()
         }
+        updateTabCounter()
+        if (switcherOpen && isOpen) rebuildTabGrid()
     }
 
     private fun destroyTabs() {
         if (::content.isInitialized) content.removeAllViews()
+        if (::tabGrid.isInitialized) tabGrid.removeAllViews()
         tabs.forEach {
+            it.thumb?.recycle()
+            it.thumb = null
             it.web.stopLoading()
             it.web.destroy()
         }
         tabs.clear()
         active = null
-        if (::tabsRow.isInitialized) tabsRow.removeAllViews()
+        switcherOpen = false
+    }
+
+    private fun updateTabCounter() {
+        val count = tabs.size.toString()
+        if (::tabCounter.isInitialized) tabCounter.text = count
+        if (::counterBox.isInitialized) counterBox.contentDescription = "Pestañas: $count"
+        if (::switcherCount.isInitialized) switcherCount.text = count
+    }
+
+    // ───────────────────────── Selector de pestañas ─────────────────────────
+
+    private fun buildTabSwitcher(ctx: Context): FrameLayout {
+        val overlay = FrameLayout(ctx).apply {
+            setBackgroundColor(ctx.getColor(R.color.br_bg))
+            visibility = View.GONE
+            isClickable = true
+        }
+        val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+        val header = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+        }
+
+        val addBtn = FrameLayout(ctx).apply {
+            setBackgroundResource(R.drawable.bg_br_newtab)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Nueva pestaña"
+            setOnClickListener {
+                newTab().web.loadUrl(SUPERPSX_HOME)
+                hideTabSwitcher()
+            }
+        }
+        addBtn.addView(ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_br_plus)
+            contentDescription = null
+        }, FrameLayout.LayoutParams(dp(20), dp(20)).apply { gravity = Gravity.CENTER })
+        header.addView(addBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
+
+        header.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+
+        val countPill = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), 0, dp(10), 0)
+            setBackgroundResource(R.drawable.bg_br_counter)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Cerrar selector de pestañas"
+            setOnClickListener { hideTabSwitcher() }
+        }
+        switcherCount = label("1", 13f, ctx.getColor(R.color.br_icon), true, Gravity.CENTER).apply {
+            isClickable = false
+        }
+        countPill.addView(switcherCount, LinearLayout.LayoutParams(wrap, wrap))
+        countPill.addView(ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_br_grid)
+            contentDescription = null
+        }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(6) })
+        header.addView(countPill, LinearLayout.LayoutParams(wrap, dp(32)).apply { marginStart = dp(8) })
+
+        header.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+
+        val btnMore = iconGlyph(R.drawable.ic_br_more) {
+            showBrowserMenu(header)
+        }.apply {
+            contentDescription = "Mas opciones"
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+        }
+        header.addView(btnMore, LinearLayout.LayoutParams(dp(36), dp(36)))
+
+        val scroll = ScrollView(ctx).apply {
+            isFillViewport = false
+            clipToPadding = false
+            setPadding(dp(10), dp(2), dp(10), dp(12))
+        }
+        tabGrid = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(tabGrid, LinearLayout.LayoutParams(match, wrap))
+
+        column.addView(header, LinearLayout.LayoutParams(match, wrap))
+        column.addView(scroll, LinearLayout.LayoutParams(match, 0, 1f))
+        overlay.addView(column, FrameLayout.LayoutParams(match, match))
+        return overlay
+    }
+
+    private fun showTabSwitcher() {
+        if (!isOpen || !::switcher.isInitialized) return
+        active?.let { captureThumb(it) }
+        switcherOpen = true
+        rebuildTabGrid()
+        switcher.visibility = View.VISIBLE
+        address.clearFocus()
+        (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+            ?.hideSoftInputFromWindow(address.windowToken, 0)
+    }
+
+    private fun hideTabSwitcher() {
+        if (!::switcher.isInitialized) return
+        switcherOpen = false
+        switcher.visibility = View.GONE
+        address.clearFocus()
+        syncAddress(active?.docUrl ?: "about:blank")
+    }
+
+    private fun rebuildTabGrid() {
+        if (!::tabGrid.isInitialized) return
+        tabGrid.removeAllViews()
+        val gap = dp(10)
+        var row: LinearLayout? = null
+        tabs.forEachIndexed { index, tab ->
+            if (index % 2 == 0) {
+                row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                tabGrid.addView(row, LinearLayout.LayoutParams(match, wrap).apply {
+                    if (index > 0) topMargin = gap
+                })
+            }
+            val card = buildTabCard(tab)
+            if (index % 2 == 0) {
+                row?.addView(card, LinearLayout.LayoutParams(0, dp(260), 1f).apply {
+                    marginEnd = gap / 2
+                })
+            } else {
+                row?.addView(card, LinearLayout.LayoutParams(0, dp(260), 1f).apply {
+                    marginStart = gap / 2
+                })
+            }
+        }
+        if (tabs.size % 2 == 1) {
+            row?.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                marginStart = gap / 2
+            })
+        }
+        updateTabCounter()
+    }
+
+    private fun buildTabCard(tab: Tab): View {
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setBackgroundResource(if (tab === active) R.drawable.bg_br_card_active else R.drawable.bg_br_card)
+            isClickable = true
+            isFocusable = true
+            contentDescription = tab.title
+            setOnClickListener {
+                select(tab)
+                hideTabSwitcher()
+            }
+        }
+
+        val titleRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = label(tab.title, 12f, activity.getColor(R.color.text_primary), true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        titleRow.addView(title, LinearLayout.LayoutParams(0, wrap, 1f))
+        val close = ImageView(activity).apply {
+            setImageResource(R.drawable.ic_br_close)
+            contentDescription = "Cerrar pestaña"
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            setOnClickListener { closeTab(tab) }
+        }
+        titleRow.addView(close, LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(4) })
+        card.addView(titleRow, LinearLayout.LayoutParams(match, wrap))
+
+        val previewBox = FrameLayout(activity).apply {
+            setBackgroundColor(activity.getColor(R.color.br_surface))
+        }
+        val thumb = tab.thumb
+        if (thumb != null) {
+            previewBox.addView(ImageView(activity).apply {
+                setImageBitmap(thumb)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, FrameLayout.LayoutParams(match, match))
+        } else {
+            previewBox.addView(ImageView(activity).apply {
+                setImageResource(R.drawable.ic_br_cloud_download)
+                alpha = 0.35f
+                contentDescription = null
+            }, FrameLayout.LayoutParams(dp(28), dp(28)).apply { gravity = Gravity.CENTER })
+        }
+        card.addView(previewBox, LinearLayout.LayoutParams(match, 0, 1f).apply { topMargin = dp(6) })
+
+        return card
+    }
+
+    /** Miniatura de la pestaña para el selector; si el WebView no puede dibujarse, no hay miniatura. */
+    private fun captureThumb(tab: Tab) {
+        val web = tab.web
+        val w = web.width
+        val h = web.height
+        if (w <= 0 || h <= 0) return
+        val scale = 0.4f
+        val bw = (w * scale).toInt().coerceAtLeast(1)
+        val bh = (h * scale).toInt().coerceAtLeast(1)
+        try {
+            val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            canvas.scale(scale, scale)
+            web.draw(canvas)
+            if ((bmp.getPixel(bw / 2, bh / 2) ushr 24) == 0) {
+                bmp.recycle()
+                return
+            }
+            tab.thumb?.recycle()
+            tab.thumb = bmp
+        } catch (e: Throwable) {
+            // La miniatura es opcional; sin ella la tarjeta muestra el titulo y el icono.
+        }
     }
 
     // ───────────────────────── WebView ─────────────────────────
@@ -531,6 +730,14 @@ class BrowserScreen(
                 if (tab === active) {
                     progress.visibility = View.GONE
                     syncAddress(url ?: tab.docUrl)
+                    if (!url.isNullOrEmpty() && url != "about:blank") {
+                        view.postDelayed({
+                            if (!closed && tab === active) {
+                                captureThumb(tab)
+                                if (switcherOpen) rebuildTabGrid()
+                            }
+                        }, 350)
+                    }
                 }
                 if (isSuperpsxHost(url)) {
                     if (desktop) applyViewport(view)
@@ -584,7 +791,8 @@ class BrowserScreen(
 
             override fun onReceivedTitle(view: WebView, title: String?) {
                 val tab = view.tag as? Tab ?: return
-                tab.titleView?.text = (title ?: hostOf(tab.docUrl)).take(28)
+                tab.title = (title ?: hostOf(tab.docUrl)).take(80)
+                if (switcherOpen) rebuildTabGrid()
             }
         }
         web.setDownloadListener { url, userAgent, _, _, _ ->
@@ -763,6 +971,7 @@ class BrowserScreen(
         })
         menu.addView(row("Nueva pestaña", R.drawable.ic_br_plus) {
             newTab().web.loadUrl(SUPERPSX_HOME)
+            hideTabSwitcher()
         })
         menu.addView(row("Cerrar navegador", R.drawable.ic_br_exit) {
             close()
@@ -791,14 +1000,22 @@ class BrowserScreen(
         }
     }
 
-    private fun applyInsets(source: View, target: View) {
+    private fun applyInsets(source: View, target: View, overlay: View? = null) {
         source.setOnApplyWindowInsetsListener { _, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
                 val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 target.setPadding(i.left, i.top, i.right, i.bottom)
+                overlay?.setPadding(i.left, i.top, i.right, i.bottom)
             } else {
                 @Suppress("DEPRECATION")
                 target.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom
+                )
+                @Suppress("DEPRECATION")
+                overlay?.setPadding(
                     insets.systemWindowInsetLeft,
                     insets.systemWindowInsetTop,
                     insets.systemWindowInsetRight,
@@ -832,8 +1049,8 @@ class BrowserScreen(
     // ───────────────────────── Tipos internos ─────────────────────────
 
     private class Tab(val web: WebView) {
-        var strip: LinearLayout? = null
-        var titleView: TextView? = null
+        var title: String = "Nueva pestaña"
+        var thumb: Bitmap? = null
         var docUrl: String = "about:blank"
         var lastChainUrl: String = "about:blank"   // ultima pagina SuperPSX/MoCha vista en la pestaña
         var openerSuperpsx: Boolean = false

@@ -34,6 +34,13 @@ firmados de MoCha y SuperPSX), la app envía esa URL directamente a la consola:
 - La cola de varios PKG se envía en orden desde la app: solo la descarga en curso continúa sin el
   teléfono; la siguiente espera a que la app vuelva a la red y confirme que terminó la anterior.
 
+## Navegador
+
+El navegador de SuperPSX/MoCha tiene una barra de una sola fila con Inicio, dirección,
+nuevo botón (+), contador de pestañas y menú. El contador abre un selector de pestañas en
+cuadrícula: cada pestaña muestra su título, una miniatura de la página y un botón para
+cerrarla; tocar una tarjeta la activa.
+
 ## Compatibilidad
 
 - Compatible con consolas PS4 que tengan **GoldHEN activo** y el **Payload Server activo**.
