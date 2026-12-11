@@ -1,9 +1,11 @@
 package com.example.ps4pkgmanager
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -11,6 +13,7 @@ import android.os.Message
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -42,7 +45,9 @@ class Pkg(
     val id: String,
     val size: Long,
     val type: String,
-    val patch: Boolean
+    val patch: Boolean,
+    val referer: String? = null,  // pagina real que entrego la descarga (MoCha, etc.)
+    val ua: String? = null        // User-Agent con el que se capturo el enlace
 )
 
 class NeedsBrowser : Exception()
@@ -75,6 +80,7 @@ class MainActivity : Activity() {
     private lateinit var statusBox: View
     private lateinit var ivStatus: ImageView
     private lateinit var tvStatus: TextView
+    private lateinit var btnBrowser: View
 
     // Estado
     @Volatile private var run = 0          // identifica el envío vigente
@@ -104,6 +110,9 @@ class MainActivity : Activity() {
     @Volatile private var resolveGen = 0            // identifica la preparación vigente
     @Volatile private var autoSend = false          // enviar en cuanto el enlace quede listo
     private val resolveRunnable = Runnable { resolve() }
+    private var browser: BrowserScreen? = null      // navegador SuperPSX/MoCha (pantalla completa)
+    private var mochaGuardShowing = false           // evita apilar el aviso de MoCha
+    private var suppressResolve = false             // no re-preparar al escribir un enlace ya validado
 
     /** Mismo User-Agent en el WebView y en las descargas: cf_clearance de Cloudflare va atado a él. */
     private val ua: String by lazy {
@@ -138,6 +147,7 @@ class MainActivity : Activity() {
         statusBox = findViewById(R.id.statusBox)
         ivStatus = findViewById(R.id.ivStatus)
         tvStatus = findViewById(R.id.tvStatus)
+        btnBrowser = findViewById(R.id.btnBrowser)
 
         applyInsets(root, scroll)
 
@@ -151,6 +161,7 @@ class MainActivity : Activity() {
             }
         }
         btnPaste.setOnClickListener { paste() }
+        btnBrowser.setOnClickListener { openBrowser() }
         btnQueueAdd.setOnClickListener { enqueueCurrent() }
         btnQueueClear.setOnClickListener {
             ConnState.queue.clear()
@@ -161,6 +172,8 @@ class MainActivity : Activity() {
             override fun beforeTextChanged(t: CharSequence?, st: Int, c: Int, a: Int) {}
             override fun afterTextChanged(e: Editable?) {}
             override fun onTextChanged(t: CharSequence?, start: Int, before: Int, count: Int) {
+                // Enlaces ya validados (capturados por el navegador) no se vuelven a preparar.
+                if (suppressResolve) return
                 // Cualquier cambio invalida el enlace ya preparado
                 resolveGen += 1
                 resolved = null
@@ -233,6 +246,7 @@ class MainActivity : Activity() {
         btnConnect.alpha = if (conn == Conn.BUSY) 0.6f else 1f
         etIp.isEnabled = conn == Conn.OFF
         etIp.alpha = if (conn == Conn.OFF) 1f else 0.7f
+        browser?.refreshConn()
         refreshSend()
     }
 
@@ -252,6 +266,10 @@ class MainActivity : Activity() {
         val link = etUrl.text.toString().trim()
         if (!link.startsWith("http")) {
             say("Pega primero el enlace del PKG.", Tone.ERROR)
+            return
+        }
+        if (BrowserScreen.isMochaHost(link)) {
+            offerSuperpsx()
             return
         }
         if (ConnState.queue.contains(link)) {
@@ -310,6 +328,7 @@ class MainActivity : Activity() {
             }
             statusBox.setBackgroundResource(bg)
             ivStatus.setColorFilter(getColor(tint))
+            browser?.note(text, tone == Tone.ERROR)
         }
     }
 
@@ -317,6 +336,7 @@ class MainActivity : Activity() {
         runOnUiThread {
             progress.visibility = View.VISIBLE
             progress.progress = pct
+            browser?.showProgress(pct)
         }
     }
 
@@ -417,6 +437,7 @@ class MainActivity : Activity() {
         sending = false
         progress.visibility = View.GONE
         progress.progress = 0
+        browser?.showProgress(null)
         render()
         say("Desconectado. Escribe la IP de otra consola y toca Conectar, o vuelve a conectar esta.")
     }
@@ -442,6 +463,18 @@ class MainActivity : Activity() {
         if (!link.startsWith("http")) {
             autoSend = false
             say("Pega el enlace del PKG.", Tone.ERROR)
+            return
+        }
+        // MoCha no es un punto de entrada: solo entrega el archivo dentro de la cadena de SuperPSX.
+        if (!fromBrowser && BrowserScreen.isMochaHost(link)) {
+            resolveGen += 1
+            resolving = false
+            autoSend = false
+            resolved = null
+            refreshSend()
+            progress.visibility = View.GONE
+            say("MoCha solo entrega el archivo cuando vienes desde SuperPSX. Entra por la ficha del juego en el navegador.", Tone.ERROR)
+            offerSuperpsx()
             return
         }
         if (!fromBrowser) referer = null
@@ -485,6 +518,11 @@ class MainActivity : Activity() {
                                 "Pega el enlace otra vez y completa la verificación en la página.",
                             Tone.ERROR
                         )
+                    } else if (BrowserScreen.isSuperpsxHost(link)) {
+                        // Las páginas de SuperPSX se abren en el navegador de la cadena, con pestañas.
+                        autoSend = false
+                        say("Es una página de SuperPSX. Continúa en el navegador…")
+                        openBrowser(link)
                     } else {
                         browse(link)
                     }
@@ -505,6 +543,10 @@ class MainActivity : Activity() {
     private fun send() {
         if (conn != Conn.ON) {
             say("Primero conecta con la PS4.", Tone.ERROR)
+            return
+        }
+        if (sending) {
+            say("Ya hay una transferencia en curso. Espera a que termine.", Tone.ERROR)
             return
         }
         val pkg = resolved
@@ -565,15 +607,7 @@ class MainActivity : Activity() {
     }
 
     /** Convierte un enlace de vista de Google Drive en enlace de descarga directa. */
-    private fun directDrive(link: String): String {
-        if (link.contains("drive.google.com") || link.contains("drive.usercontent.google.com")) {
-            val id = Regex("(?:/d/|[?&]id=)([A-Za-z0-9_-]{20,})").find(link)?.groupValues?.get(1)
-            if (id != null) {
-                return "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t"
-            }
-        }
-        return link
-    }
+    private fun directDrive(link: String): String = PkgNet.directDrive(link)
 
     private fun cookiesFor(url: String): String? = try {
         CookieManager.getInstance().getCookie(url)
@@ -586,72 +620,18 @@ class MainActivity : Activity() {
      * sesión) y Referer. Sigue las redirecciones a mano (incluido http<->https) y reenvía las cookies
      * que correspondan a cada salto.
      */
-    private fun open(link: String, range: String?): HttpURLConnection {
-        var current = link
-        for (hop in 0 until 8) {
-            val c = URL(current).openConnection() as HttpURLConnection
-            c.instanceFollowRedirects = false
-            c.connectTimeout = 15000
-            c.readTimeout = 60000
-            c.setRequestProperty("User-Agent", ua)
-            c.setRequestProperty("Accept", "*/*")
-            c.setRequestProperty("Accept-Encoding", "identity")
-            referer?.let { c.setRequestProperty("Referer", it) }
-            cookiesFor(current)?.let { c.setRequestProperty("Cookie", it) }
-            if (range != null) c.setRequestProperty("Range", range)
-            val code = c.responseCode
-            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                val loc = c.getHeaderField("Location")
-                c.disconnect()
-                if (loc.isNullOrEmpty()) throw IllegalStateException("Redirección sin destino.")
-                current = URL(URL(current), loc).toString()
-                continue
-            }
-            return c
-        }
-        throw IllegalStateException("Demasiadas redirecciones.")
-    }
+    private fun open(
+        link: String,
+        range: String?,
+        ref: String? = referer,
+        agent: String = ua
+    ): HttpURLConnection = PkgNet.open(link, range, ref, agent) { cookiesFor(it) }
 
-    private fun isChallenge(c: HttpURLConnection, code: Int): Boolean {
-        val type = c.contentType
-        return (type != null && type.startsWith("text/html")) ||
-            c.getHeaderField("cf-mitigated") != null ||
-            code == 403 || code == 429 || code == 503
-    }
+    private fun isChallenge(c: HttpURLConnection, code: Int): Boolean = PkgNet.isChallenge(c, code)
 
     /** Lee solo los primeros 128 bytes del enlace para validar que es un PKG. */
-    private fun inspect(link: String): Pkg {
-        val c = open(link, "bytes=0-127")
-        try {
-            val code = c.responseCode
-            if (isChallenge(c, code)) throw NeedsBrowser()
-            if (code != 206 && code != 200) {
-                throw IllegalStateException("El servidor respondió $code (${c.contentType}).")
-            }
-            val size = if (code == 206) {
-                c.getHeaderField("Content-Range")?.substringAfter('/')?.toLongOrNull()
-            } else {
-                c.getHeaderField("Content-Length")?.toLongOrNull()
-            } ?: throw IllegalStateException("El servidor no informa el tamaño.")
-            val head = ByteArray(128)
-            DataInputStream(c.inputStream).readFully(head)
-            if (!head.copyOf(4).contentEquals(byteArrayOf(0x7F, 0x43, 0x4E, 0x54))) {
-                throw IllegalStateException("El enlace no es un PKG.")
-            }
-            val bb = ByteBuffer.wrap(head)
-            val pkgType = when (bb.getInt(116)) {
-                27 -> "PS4AC"
-                28 -> "PS4AL"
-                30 -> "PS4DP"
-                else -> "PS4GD"
-            }
-            val id = String(head, 64, 36, Charsets.US_ASCII).trimEnd('\u0000')
-            val patch = (bb.getInt(120) and 0x60100000) != 0
-            return Pkg(c.url.toString(), link, id, size, pkgType, patch)
-        } finally {
-            c.disconnect()
-        }
-    }
+    private fun inspect(link: String, ref: String? = referer, agent: String = ua): Pkg =
+        PkgNet.inspect(link, ref, agent) { cookiesFor(it) }
 
     private fun post(ip: String, path: String, body: JSONObject): JSONObject {
         val c = URL("http://$ip:12800/api/$path").openConnection() as HttpURLConnection
@@ -748,13 +728,13 @@ class MainActivity : Activity() {
                     header(out, "200 OK", pkg.size)
                     return
                 }
-                var c = open(pkg.url, range)
+                var c = open(pkg.url, range, pkg.referer, pkg.ua ?: ua)
                 upstream = c
                 var code = c.responseCode
                 if ((code != 200 && code != 206 || isChallenge(c, code)) && pkg.origin != pkg.url) {
                     // El enlace resuelto pudo caducar: se vuelve a resolver desde el original
                     c.disconnect()
-                    c = open(pkg.origin, range)
+                    c = open(pkg.origin, range, pkg.referer, pkg.ua ?: ua)
                     upstream = c
                     code = c.responseCode
                 }
@@ -813,6 +793,9 @@ class MainActivity : Activity() {
     /** Prepara un WebView que se comporta como Chrome (sin "wv"), con cookies de terceros para Turnstile. */
     private fun newWeb(): WebView {
         val w = WebView(this)
+        // Fondo transparente: los sitios oscuros (mocha.my, vik1ngf1le.online) pintan su propio
+        // tema; el fondo blanco del WebView se ve como flash antes de cargar la página.
+        w.setBackgroundColor(Color.TRANSPARENT)
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
         w.settings.userAgentString = ua
@@ -825,7 +808,16 @@ class MainActivity : Activity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 // Bloquea intent://, market://, etc. que usan los anuncios para sacar al usuario de la app
                 val scheme = request.url.scheme ?: return true
-                return scheme != "http" && scheme != "https" && scheme != "about" && scheme != "blob"
+                if (scheme != "http" && scheme != "https" && scheme != "about" && scheme != "blob") return true
+                // MoCha solo se entrega dentro de la cadena de SuperPSX; aqui no se inventa Referer.
+                if (request.isForMainFrame &&
+                    BrowserScreen.isMochaHost(request.url.toString()) &&
+                    !BrowserScreen.isSuperpsxHost(view.url)
+                ) {
+                    say("MoCha solo entrega el archivo dentro del navegador de SuperPSX.", Tone.ERROR)
+                    return true
+                }
+                return false
             }
         }
         w.webChromeClient = object : WebChromeClient() {
@@ -936,8 +928,81 @@ class MainActivity : Activity() {
         popups.toList().forEach { dropPopup(it) }
     }
 
+    // ───────────────────────── Navegador SuperPSX / MoCha ─────────────────────────
+
+    /**
+     * Abre la pantalla de navegador dedicada a la cadena SuperPSX -> dll -> MoCha.
+     * La forma principal (pegar un enlace) no cambia: esto es una entrada adicional.
+     */
+    private fun openBrowser(url: String = BrowserScreen.SUPERPSX_HOME) {
+        currentFocus?.clearFocus()
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+            ?.hideSoftInputFromWindow(root.windowToken, 0)
+        val current = browser
+        if (current != null && current.isOpen) {
+            current.load(url)
+            return
+        }
+        val created = BrowserScreen(
+            activity = this,
+            ua = ua,
+            mainRoot = root,
+            validate = { link, ref, agent -> inspect(link, ref, agent) },
+            onPkg = { pkg -> acceptBrowserPkg(pkg) }
+        )
+        browser = created
+        created.open(url)
+    }
+
+    /** Un PKG capturado en el navegador entra al mismo estado y al mismo envio de siempre. */
+    private fun acceptBrowserPkg(pkg: Pkg) {
+        runOnUiThread {
+            resolveGen += 1
+            resolving = false
+            autoSend = false
+            etUrl.removeCallbacks(resolveRunnable)
+            resolved = pkg
+            suppressResolve = true
+            etUrl.setText(pkg.origin)
+            etUrl.setSelection(etUrl.text.length)
+            suppressResolve = false
+            refreshSend()
+            browser?.close()
+            browser = null
+            val mb = pkg.size / 1048576
+            when {
+                conn == Conn.ON && !sending -> {
+                    say("PKG detectado: ${pkg.id} ($mb MB). Enviando al puente…", Tone.OK)
+                    send()
+                }
+                sending -> say(
+                    "PKG listo: ${pkg.id} ($mb MB). Espera a que termine la transferencia actual y toca Enviar a PS4.",
+                    Tone.OK
+                )
+                else -> say("PKG listo: ${pkg.id} ($mb MB). Conecta con la PS4 y toca Enviar a PS4.", Tone.OK)
+            }
+        }
+    }
+
+    /** Explica por que MoCha no se abre directo y ofrece entrar por SuperPSX. */
+    private fun offerSuperpsx() {
+        if (mochaGuardShowing || isFinishing) return
+        mochaGuardShowing = true
+        AlertDialog.Builder(this)
+            .setTitle(BrowserScreen.GUARD_TITLE)
+            .setMessage(BrowserScreen.GUARD_MESSAGE)
+            .setPositiveButton("Abrir navegador") { _, _ ->
+                mochaGuardShowing = false
+                openBrowser()
+            }
+            .setNegativeButton("Cancelar") { _, _ -> mochaGuardShowing = false }
+            .setOnCancelListener { mochaGuardShowing = false }
+            .show()
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (browser?.handleBack() == true) return
         val w = web
         if (w != null) {
             if (w.canGoBack()) w.goBack() else closeWeb()
@@ -950,6 +1015,8 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        browser?.close()
+        browser = null
         closeWeb()
         shared(intent)
     }
@@ -958,6 +1025,8 @@ class MainActivity : Activity() {
         // NO se cierra el relay ni se limpia la conexion: la Activity puede destruirse al
         // cambiar de app y la conexion debe seguir viva. El servicio de keep-alive la
         // sostiene; el estado queda en ConnState y se persiste en onPause.
+        browser?.destroy()
+        browser = null
         run += 1
         connGen += 1
         resolveGen += 1
@@ -968,6 +1037,12 @@ class MainActivity : Activity() {
         super.onPause()
         ConnState.url = etUrl.text.toString().trim()
         ConnState.persist(this)
+        // Conserva cf_clearance y demas cookies de la verificacion para el relay.
+        try {
+            CookieManager.getInstance().flush()
+        } catch (e: Exception) {
+            // El WebView pudo destruirse antes; las cookies siguen en el proceso.
+        }
     }
 
     override fun onResume() {
@@ -975,7 +1050,10 @@ class MainActivity : Activity() {
         if (ConnState.restore(this)) {
             if (etIp.text.toString().trim().isEmpty()) etIp.setText(host)
             if (etUrl.text.toString().trim().isEmpty() && ConnState.url.isNotEmpty()) {
+                // Un PKG ya capturado (con su Referer) no debe volver a prepararse al restaurar.
+                suppressResolve = resolved != null
                 etUrl.setText(ConnState.url)
+                suppressResolve = false
             }
             // El servicio verifica que 12800 siga vivo y recarga el payload si se cayó.
             KeepAliveService.start(this)

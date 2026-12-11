@@ -36,6 +36,8 @@ object ConnState {
             .putLong("pkg_size", p?.size ?: 0L)
             .putString("pkg_type", p?.type ?: "")
             .putBoolean("pkg_patch", p?.patch ?: false)
+            .putString("pkg_referer", p?.referer ?: "")
+            .putString("pkg_ua", p?.ua ?: "")
             .apply()
     }
 
@@ -58,7 +60,9 @@ object ConnState {
                 id = s.getString("pkg_id", "") ?: "",
                 size = s.getLong("pkg_size", 0L),
                 type = s.getString("pkg_type", "") ?: "PS4GD",
-                patch = s.getBoolean("pkg_patch", false)
+                patch = s.getBoolean("pkg_patch", false),
+                referer = s.getString("pkg_referer", "")?.takeIf { it.isNotEmpty() },
+                ua = s.getString("pkg_ua", "")?.takeIf { it.isNotEmpty() }
             )
         } else null
         return if (h.isNotEmpty()) {
