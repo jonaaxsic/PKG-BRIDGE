@@ -759,20 +759,25 @@ class BrowserScreen(
 
         /**
          * En las paginas de SuperPSX se quita target=_blank a los enlaces de la cadena y se
-         * navega en la misma pestaña. Asi el Referer real de la pagina viaja a MoCha, igual que
-         * en Chrome, sin fabricar cabeceras.
+         * navega en la misma pestaña. SuperPSX responde con Referrer-Policy: same-origin y su
+         * propio script marca los enlaces de descarga con referrerpolicy="origin"; por eso el
+         * clic se reenvia al ancla real en vez de usar location.href, que aplicaria la politica
+         * del documento y dejaria el Referer vacio hacia MoCha. No se fabrica ninguna cabecera:
+         * solo viaja el origen superpsx.com que el sitio ya declara.
          */
         private const val RELAX_LINKS = """
             (function(){
               function chainLink(abs){
                 return abs.indexOf('mocha.my')>=0 || abs.indexOf('superpsx.com')>=0 || abs.indexOf('/dll-')>=0;
               }
+              function prep(a){
+                if(!chainLink(a.href||'')) return;
+                a.removeAttribute('target');
+                if(!a.getAttribute('referrerpolicy')) a.setAttribute('referrerpolicy','origin');
+              }
               function fix(){
                 var as=document.querySelectorAll('a[href]');
-                for(var i=0;i<as.length;i++){
-                  var a=as[i];
-                  if(chainLink(a.href||'')){a.removeAttribute('target');}
-                }
+                for(var i=0;i<as.length;i++){prep(as[i]);}
               }
               fix();
               if(!window.__pkgBridgeChain){
@@ -781,13 +786,16 @@ class BrowserScreen(
                   var t=e.target;
                   while(t && t.tagName!=='A'){t=t.parentElement;}
                   if(!t) return;
-                  var abs=t.href||'';
-                  if(chainLink(abs)){
-                    e.preventDefault();
-                    e.stopPropagation();
+                  if(!chainLink(t.href||'')) return;
+                  if(window.__pkgBridgeGo){
                     e.stopImmediatePropagation();
-                    window.location.href=abs;
+                    return;
                   }
+                  e.preventDefault();
+                  e.stopImmediatePropagation();
+                  prep(t);
+                  window.__pkgBridgeGo=true;
+                  try{t.click();}finally{window.__pkgBridgeGo=false;}
                 },true);
                 try{new MutationObserver(fix).observe(document.documentElement,{childList:true,subtree:true});}catch(err){}
               }
