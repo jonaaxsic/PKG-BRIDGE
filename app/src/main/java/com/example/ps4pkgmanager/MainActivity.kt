@@ -201,7 +201,7 @@ class MainActivity : Activity() {
         btnSend.setOnClickListener { send() }
 
         render()
-        say("Ingresa la IP de tu PS4, activa el PayLoader en GoldHEN y toca Conectar.")
+        say("Ingresa la IP del payload de tu PS4, activa el PayLoader en GoldHEN y toca Conectar.")
         renderQueue()
         shared(intent)
     }
@@ -216,7 +216,7 @@ class MainActivity : Activity() {
                 color = getColor(R.color.off)
                 tvPill.text = "Desconectado"
                 tvIpLine.text = "Sin conexión"
-                tvLink.text = "Ingresa la IP de tu consola."
+                tvLink.text = "Ingresa la IP del payload de la PS4."
                 tvConnect.text = "Conectar"
                 ivConnect.setImageResource(R.drawable.ic_plug)
                 btnConnect.setBackgroundResource(R.drawable.bg_btn_primary)
@@ -417,7 +417,7 @@ class MainActivity : Activity() {
                         render()
                         say(
                             "No se pudo conectar con $target.\n${e.message ?: e.javaClass.simpleName}\n" +
-                                "Activa el PayLoader (puerto 9090) de GoldHEN en esa consola.",
+                                "Activa el PayLoader (puerto 9090) de GoldHEN y usa la IP del payload de esa consola.",
                             Tone.ERROR
                         )
                     }

@@ -150,6 +150,7 @@ class BrowserScreen(
             if (!::statusView.isInitialized) return@runOnUiThread
             statusView.text = text
             statusView.setTextColor(activity.getColor(if (error) R.color.err else R.color.text_secondary))
+            (statusView.parent as? View)?.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
         }
     }
 
@@ -183,6 +184,9 @@ class BrowserScreen(
                 }
             )
         )
+        // La banda se muestra solo si hay un mensaje activo o una transferencia/progreso.
+        val statusParent = connPill.parent as? View
+        if (state == Conn.ON && statusView.text.isBlank()) statusParent?.visibility = View.GONE
     }
 
     // ───────────────────────── Construccion de la pantalla ─────────────────────────
@@ -199,13 +203,13 @@ class BrowserScreen(
         val top = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(8), dp(10), dp(4))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
         }
 
         val btnHome = iconGlyph(R.drawable.ic_br_home) {
             (active ?: newTab()).web.loadUrl(SUPERPSX_HOME)
         }
-        top.addView(btnHome, LinearLayout.LayoutParams(dp(40), dp(40)))
+        top.addView(btnHome, LinearLayout.LayoutParams(dp(36), dp(36)))
 
         val tabsScroll = HorizontalScrollView(ctx).apply {
             isHorizontalScrollBarEnabled = false
@@ -218,7 +222,7 @@ class BrowserScreen(
         tabsScroll.addView(tabsRow, FrameLayout.LayoutParams(wrap, match))
         top.addView(
             tabsScroll,
-            LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+            LinearLayout.LayoutParams(0, dp(36), 1f).apply {
                 marginStart = dp(6)
                 marginEnd = dp(6)
             }
@@ -227,7 +231,7 @@ class BrowserScreen(
         val btnPlus = iconGlyph(R.drawable.ic_br_plus) {
             newTab().web.loadUrl(SUPERPSX_HOME)
         }.apply { setBackgroundResource(R.drawable.bg_br_circle) }
-        top.addView(btnPlus, LinearLayout.LayoutParams(dp(40), dp(40)))
+        top.addView(btnPlus, LinearLayout.LayoutParams(dp(36), dp(36)))
 
         val tabCounter = label("1", 13f, ctx.getColor(R.color.br_icon), true, Gravity.CENTER).apply {
             setBackgroundResource(R.drawable.bg_br_counter)
@@ -239,7 +243,9 @@ class BrowserScreen(
         val btnMore = iconGlyph(R.drawable.ic_br_more) {
             showBrowserMenu(top)
         }
-        top.addView(btnMore, LinearLayout.LayoutParams(dp(40), dp(40)))
+        top.addView(btnMore, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+            marginStart = dp(4)
+        })
 
         tabsRow.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
             override fun onChildViewAdded(parent: View, child: View) {
@@ -263,7 +269,7 @@ class BrowserScreen(
         val lock = ImageView(ctx).apply {
             setImageResource(R.drawable.ic_br_lock)
         }
-        addressPill.addView(lock, LinearLayout.LayoutParams(dp(20), dp(20)))
+        addressPill.addView(lock, LinearLayout.LayoutParams(dp(18), dp(18)))
 
         address = EditText(ctx).apply {
             setSingleLine(true)
@@ -287,12 +293,12 @@ class BrowserScreen(
         addressPill.addView(address, LinearLayout.LayoutParams(0, dp(42), 1f))
 
         reloadBtn = iconGlyph(R.drawable.ic_br_refresh) { reloadOrStop() }
-        addressPill.addView(reloadBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
+        addressPill.addView(reloadBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
 
         column.addView(addressPill, LinearLayout.LayoutParams(match, dp(42)).apply {
-            marginStart = dp(10)
-            marginEnd = dp(10)
-            bottomMargin = dp(6)
+            marginStart = dp(8)
+            marginEnd = dp(8)
+            bottomMargin = dp(4)
         })
 
         val dividerBox = FrameLayout(ctx).apply { setBackgroundColor(ctx.getColor(R.color.br_divider)) }
@@ -315,7 +321,7 @@ class BrowserScreen(
         // Banda compacta de estado PS4 (D1). Se mantiene visible y el botón descargas la muestra/oculta (D3).
         val statusStrip = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(10), dp(4), dp(10), dp(4))
             setBackgroundResource(R.drawable.bg_br_status)
             visibility = View.GONE
         }
@@ -337,47 +343,7 @@ class BrowserScreen(
             topMargin = dp(4)
         })
 
-        val bottomBar = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundResource(R.drawable.bg_br_bottom)
-        }
-
-        fun bottomIcon(res: Int, enabled: Boolean = true, action: () -> Unit): ImageView {
-            return iconGlyph(res, action).apply {
-                val lp = LinearLayout.LayoutParams(0, dp(52), 1f)
-                layoutParams = lp
-                setPadding(dp(14), dp(14), dp(14), dp(14))
-                alpha = if (enabled) 1f else 0.4f
-                isEnabled = enabled
-            }
-        }
-
-        val backView = bottomIcon(R.drawable.ic_br_back) {
-            active?.web?.let { if (it.canGoBack()) it.goBack() }
-        }.apply { tag = "br_back" }
-        val forwardView = bottomIcon(R.drawable.ic_br_forward, false) {
-            active?.web?.let { if (it.canGoForward()) it.goForward() }
-        }.apply { tag = "br_forward" }
-        val homeView = bottomIcon(R.drawable.ic_br_home) {
-            (active ?: newTab()).web.loadUrl(SUPERPSX_HOME)
-        }
-        val starView = bottomIcon(R.drawable.ic_br_star, false) {}
-        val downloadView = bottomIcon(R.drawable.ic_br_download) {
-            statusStrip.visibility = if (statusStrip.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        }
-
-        bottomBar.addView(backView)
-        bottomBar.addView(forwardView)
-        bottomBar.addView(homeView)
-        bottomBar.addView(starView)
-        bottomBar.addView(downloadView)
-
-        column.addView(bottomBar, LinearLayout.LayoutParams(match, dp(52)).apply {
-            marginStart = dp(8)
-            marginEnd = dp(8)
-            bottomMargin = dp(6)
-        })
+        // Barra inferior flotante eliminada: no pertenece al navegador ni aporta navegación aquí.
 
         applyInsets(root, column)
         activity.setContentView(root)
@@ -440,7 +406,7 @@ class BrowserScreen(
         val chip = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(4), 0)
+            setPadding(dp(8), 0, dp(4), 0)
             setBackgroundResource(R.drawable.bg_br_tab_inactive)
             isClickable = true
             isFocusable = true
@@ -449,13 +415,13 @@ class BrowserScreen(
         val cloud = ImageView(activity).apply {
             setImageResource(R.drawable.ic_br_cloud_download)
         }
-        chip.addView(cloud, LinearLayout.LayoutParams(dp(20), dp(20)))
+        chip.addView(cloud, LinearLayout.LayoutParams(dp(14), dp(14)))
         val title = TextView(activity).apply {
-            textSize = 14f
+            textSize = 12f
             setTextColor(activity.getColor(R.color.text_primary))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(150)
+            maxWidth = dp(126)
             text = "Nueva pestaña"
             setPadding(dp(6), 0, 0, 0)
         }
@@ -464,8 +430,8 @@ class BrowserScreen(
             setImageResource(R.drawable.ic_br_close)
             setOnClickListener { closeTab(tab) }
         }
-        chip.addView(close, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(4) })
-        tabsRow.addView(chip, LinearLayout.LayoutParams(wrap, dp(40)).apply { marginEnd = dp(6) })
+        chip.addView(close, LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(4) })
+        tabsRow.addView(chip, LinearLayout.LayoutParams(wrap, dp(34)).apply { marginEnd = dp(4) })
         tab.strip = chip
         tab.titleView = title
     }
@@ -737,27 +703,11 @@ class BrowserScreen(
     }
 
     private fun syncAddress(url: String) {
-        updateNavState()
         if (!::address.isInitialized || address.hasFocus()) return
         address.setText(if (url == "about:blank") "" else url)
     }
 
     // ───────────────────────── Utilidades de vista ─────────────────────────
-
-    private fun updateNavState() {
-        val back = active?.web?.canGoBack() == true
-        val forward = active?.web?.canGoForward() == true
-        val backView = (screen as? View)?.findViewWithTag<View>("br_back")
-        val forwardView = (screen as? View)?.findViewWithTag<View>("br_forward")
-        backView?.apply {
-            alpha = if (back) 1f else 0.4f
-            isEnabled = back
-        }
-        forwardView?.apply {
-            alpha = if (forward) 1f else 0.4f
-            isEnabled = forward
-        }
-    }
 
     private fun glyph(text: String, onClick: () -> Unit): TextView {
         return TextView(activity).apply {

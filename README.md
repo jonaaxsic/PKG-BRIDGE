@@ -10,22 +10,31 @@
 
 **PKG BRIDGE** es un gestor de archivos PKG que permite enviarlos directamente a una consola PS4 para su descarga e instalación mediante el payload.
 
-La aplicación funciona como un puente entre el enlace de descarga y la consola:
+La aplicación funciona como un puente entre el enlace del archivo PKG y la PS4:
 
-1. Copia la URL del archivo PKG.
+1. Copia la URL directa del archivo PKG.
 2. Pégala dentro de PKG BRIDGE.
-3. Conecta la aplicación con tu PS4.
-4. Gestiona la descarga y envía la tarea a la consola.
-5. La PS4 descarga e instala el archivo.
+3. Activa el Payload Server de GoldHEN en la PS4 y escribe la dirección IP del servidor en la app.
+4. Envía la tarea directamente al Payload Server de la consola.
+5. La PS4 recibe el archivo PKG y se encarga de descargarlo e instalarlo.
 
-El archivo **no se guarda en el teléfono**. El teléfono solo actúa como puente entre el enlace y la consola.
+El archivo PKG **no se guarda en el teléfono**. El teléfono solo transmite la información y el enlace de descarga a la consola, y la PS4 realiza la descarga e instalación.
 
 ## Compatibilidad
 
-- Compatible con consolas PS4 que tengan **GoldHEN activo**.
+- Compatible con consolas PS4 que tengan **GoldHEN activo** y el **Payload Server activo**.
 - Compatible con dispositivos Android **8.0 o superior**.
 - Requiere que el teléfono y la PS4 puedan comunicarse por la misma red.
 - Permite gestionar archivos PKG base, actualizaciones y DLC mediante una cola secuencial.
+
+## Configuración de conexión
+
+1. Activa **GoldHEN** en la PS4.
+2. Entra en el **Payload Server** de GoldHEN y deja el servidor activo.
+3. En PKG BRIDGE, escribe la dirección IP del Payload Server de la PS4. No confundas esta dirección con la IP Wi-Fi general del teléfono.
+4. Usa el puerto configurado por el Payload Server (por defecto puede variar según la versión de GoldHEN) y toca **Conectar**.
+
+> **Importante:** la dirección que se introduce en el campo de IP debe ser la del Payload Server activo en la consola, no una IP de ejemplo ni la IP del contenido publicado en la red.
 
 ## Vista previa
 
@@ -43,6 +52,7 @@ Desplaza las capturas horizontalmente para ver el funcionamiento de la aplicaci�
 ## Importante
 
 - PKG BRIDGE es un proyecto de código abierto.
+- PKG BRIDGE no descarga el archivo en el teléfono: transmite la tarea al Payload Server y la PS4 descarga e instala el PKG.
 - La aplicación no proporciona juegos, enlaces de juegos ni ningún otro tipo de contenido.
 - No es una tienda ni un catálogo de contenido.
 - Solo funciona como gestor y puente de instalación para archivos PKG proporcionados por el usuario.
