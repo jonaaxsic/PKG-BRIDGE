@@ -1,4 +1,4 @@
-name: Build APK V0.1
+name: Build APK V0.5
 
 on:
   push:
@@ -19,8 +19,8 @@ jobs:
       - name: Compilar
         run: gradle assembleRelease
       - name: Renombrar
-        run: cp app/build/outputs/apk/release/app-release.apk PKG-BRIDGE-V0.1.apk
+        run: cp app/build/outputs/apk/release/app-release.apk PKG-BRIDGE-V0.5.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: PKG-BRIDGE-V0.1
-          path: PKG-BRIDGE-V0.1.apk
+          name: PKG-BRIDGE-V0.5
+          path: PKG-BRIDGE-V0.5.apk
