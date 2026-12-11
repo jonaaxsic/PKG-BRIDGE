@@ -1,0 +1,260 @@
+package com.example.ps4pkgmanager
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.Closeable
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.nio.ByteBuffer
+import java.util.Collections
+import kotlin.concurrent.thread
+
+/**
+ * Pruebas del camino de red que comparten el navegador y el relay de la PS4 (specs S1 y S6).
+ *
+ * Levanta un servidor HTTP local y comprueba lo que de verdad rompe la cadena: que el Referer
+ * de MoCha viaje en cada salto, que se mande el User-Agent correcto, el Range de validacion y
+ * que un HTML de verificacion siga reportandose como NeedsBrowser en lugar de tratarse como PKG.
+ */
+class PkgNetTest {
+
+    private lateinit var server: LocalHttp
+
+    @Before
+    fun start() {
+        server = LocalHttp()
+    }
+
+    @After
+    fun stop() {
+        server.close()
+    }
+
+    @Test
+    fun `open keeps referer and user agent across redirects`() {
+        server.handler = { req ->
+            if (req.path == "/a") {
+                Res(302, mapOf("Location" to "/b"))
+            } else {
+                Res(200, body = "ok".toByteArray())
+            }
+        }
+
+        val c = PkgNet.open(
+            "${server.base}/a",
+            null,
+            "https://mocha.my/share/QaFE15",
+            "PkgBridge/1.0"
+        ) { null }
+
+        assertEquals(200, c.responseCode)
+        c.disconnect()
+        val target = server.requests.last { it.path == "/b" }
+        assertEquals("https://mocha.my/share/QaFE15", target.headers["referer"])
+        assertEquals("PkgBridge/1.0", target.headers["user-agent"])
+    }
+
+    @Test
+    fun `open forwards the webview cookie for the current host`() {
+        server.handler = { Res(200, body = "ok".toByteArray()) }
+        var asked: String? = null
+
+        val c = PkgNet.open("${server.base}/pkg", null, null, "UA") { url ->
+            asked = url
+            "cf_clearance=abc123"
+        }
+
+        assertEquals(200, c.responseCode)
+        c.disconnect()
+        assertEquals("cf_clearance=abc123", server.requests.single().headers["cookie"])
+        assertEquals("${server.base}/pkg", asked)
+    }
+
+    @Test
+    fun `inspect validates a real pkg and keeps referer and ua`() {
+        val header = pkgHeader(id = "CUSA34386", type = 30, patch = true)
+        server.handler = { Res(206, mapOf("Content-Range" to "bytes 0-127/987654321"), header) }
+
+        val pkg = PkgNet.inspect(
+            "${server.base}/download",
+            "https://mocha.my/share/QaFE15",
+            "PkgBridge/1.0"
+        ) { null }
+
+        val request = server.requests.single()
+        assertEquals("bytes=0-127", request.headers["range"])
+        assertEquals("https://mocha.my/share/QaFE15", request.headers["referer"])
+        assertEquals("CUSA34386", pkg.id)
+        assertEquals(987654321L, pkg.size)
+        assertEquals("PS4DP", pkg.type)
+        assertTrue(pkg.patch)
+        assertEquals("https://mocha.my/share/QaFE15", pkg.referer)
+        assertEquals("PkgBridge/1.0", pkg.ua)
+        assertEquals("${server.base}/download", pkg.origin)
+        assertEquals("${server.base}/download", pkg.url)
+    }
+
+    @Test
+    fun `inspect maps every package type`() {
+        val types = mapOf(27 to "PS4AC", 28 to "PS4AL", 30 to "PS4DP", 0 to "PS4GD")
+        types.forEach { (raw, expected) ->
+            server.handler = { Res(206, mapOf("Content-Range" to "bytes 0-127/1000"), pkgHeader("CUSA0000$raw", raw, false)) }
+            val pkg = PkgNet.inspect("${server.base}/type-$raw", null, "UA") { null }
+            assertEquals(expected, pkg.type)
+        }
+    }
+
+    @Test
+    fun `inspect reports a challenge instead of a silent failure`() {
+        server.handler = {
+            Res(200, mapOf("Content-Type" to "text/html; charset=UTF-8"), "<html>cloudflare turnstile</html>".toByteArray())
+        }
+
+        assertThrows(NeedsBrowser::class.java) {
+            PkgNet.inspect("${server.base}/share", "https://www.superpsx.com/x", "UA") { null }
+        }
+    }
+
+    @Test
+    fun `inspect rejects a body that is not a pkg`() {
+        server.handler = { Res(206, mapOf("Content-Range" to "bytes 0-127/1000"), ByteArray(128)) }
+
+        assertThrows(IllegalStateException::class.java) {
+            PkgNet.inspect("${server.base}/fake", null, "UA") { null }
+        }
+    }
+
+    @Test
+    fun `inspect rejects http errors`() {
+        server.handler = { Res(404, body = "not found".toByteArray()) }
+
+        assertThrows(IllegalStateException::class.java) {
+            PkgNet.inspect("${server.base}/gone", null, "UA") { null }
+        }
+    }
+
+    @Test
+    fun `open stops after too many redirects`() {
+        server.handler = { Res(302, mapOf("Location" to "/loop")) }
+
+        assertThrows(IllegalStateException::class.java) {
+            PkgNet.open("${server.base}/loop", null, null, "UA") { null }
+        }
+    }
+
+    @Test
+    fun `direct providers keep their previous behavior`() {
+        val id = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345"
+        assertEquals(
+            "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t",
+            PkgNet.directDrive("https://drive.google.com/file/d/$id/view?usp=sharing")
+        )
+        assertEquals(
+            "https://vik1ngf1le.online/archivo.pkg",
+            PkgNet.directDrive("https://vik1ngf1le.online/archivo.pkg")
+        )
+        assertEquals(
+            "https://mocha.my/share/QaFE15",
+            PkgNet.directDrive("https://mocha.my/share/QaFE15")
+        )
+    }
+
+    @Test
+    fun `a challenge is never mistaken for a package`() {
+        server.handler = {
+            Res(206, mapOf("cf-mitigated" to "challenge", "Content-Range" to "bytes 0-127/1000"), pkgHeader("CUSA34386", 0, false))
+        }
+
+        assertThrows(NeedsBrowser::class.java) {
+            PkgNet.inspect("${server.base}/cf", "https://mocha.my/share/x", "UA") { null }
+        }
+    }
+
+    /** Cabecera PKG sintetica con el mismo layout que lee `inspect()`: magic, id, tipo y patch. */
+    private fun pkgHeader(id: String, type: Int, patch: Boolean): ByteArray {
+        val bytes = ByteArray(128)
+        bytes[0] = 0x7F
+        bytes[1] = 'C'.code.toByte()
+        bytes[2] = 'N'.code.toByte()
+        bytes[3] = 'T'.code.toByte()
+        val idBytes = id.toByteArray(Charsets.US_ASCII)
+        System.arraycopy(idBytes, 0, bytes, 64, idBytes.size)
+        val bb = ByteBuffer.wrap(bytes)
+        bb.putInt(116, type)
+        bb.putInt(120, if (patch) 0x60100000 else 0)
+        return bytes
+    }
+
+    private data class Res(
+        val code: Int,
+        val headers: Map<String, String> = emptyMap(),
+        val body: ByteArray = ByteArray(0)
+    )
+
+    private data class Req(val path: String, val headers: Map<String, String>)
+
+    /**
+     * Servidor HTTP/1.1 minimo sobre loopback. No usa `com.sun.net.httpserver` porque el
+     * classpath de pruebas de Android no expone ese modulo del JDK.
+     */
+    private class LocalHttp : Closeable {
+        private val socket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        private val seen = Collections.synchronizedList(mutableListOf<Req>())
+
+        @Volatile
+        var handler: (Req) -> Res = { Res(404) }
+
+        val base = "http://127.0.0.1:${socket.localPort}"
+        val requests: List<Req> get() = synchronized(seen) { seen.toList() }
+
+        private val worker = thread(isDaemon = true, name = "pkgnet-test-http") {
+            while (!socket.isClosed) {
+                try {
+                    socket.accept().use { s ->
+                        val input = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                        val line = input.readLine() ?: return@use
+                        val path = line.split(" ").getOrNull(1) ?: "/"
+                        val headers = LinkedHashMap<String, String>()
+                        while (true) {
+                            val h = input.readLine() ?: break
+                            if (h.isEmpty()) break
+                            val i = h.indexOf(':')
+                            if (i > 0) headers[h.substring(0, i).trim().lowercase()] = h.substring(i + 1).trim()
+                        }
+                        val req = Req(path, headers)
+                        seen.add(req)
+                        val res = handler(req)
+                        val out = s.getOutputStream()
+                        val head = buildString {
+                            append("HTTP/1.1 ${res.code} ${reason(res.code)}\r\n")
+                            res.headers.forEach { (k, v) -> append("$k: $v\r\n") }
+                            append("Content-Length: ${res.body.size}\r\n")
+                            append("Connection: close\r\n\r\n")
+                        }
+                        out.write(head.toByteArray(Charsets.ISO_8859_1))
+                        out.write(res.body)
+                        out.flush()
+                    }
+                } catch (e: Exception) {
+                    // El socket se cerro al terminar la prueba.
+                }
+            }
+        }
+
+        override fun close() {
+            socket.close()
+        }
+
+        private fun reason(code: Int): String = when (code) {
+            200 -> "OK"
+            206 -> "Partial Content"
+            302 -> "Found"
+            404 -> "Not Found"
+            else -> "Response"
+        }
+    }
+}
