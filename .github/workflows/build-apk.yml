@@ -61,10 +61,10 @@ jobs:
           # Cambios desde el release anterior, sin el propio commit de version.
           PREV_TAG=$(git tag --list 'PKG-BRIDGE-V*' --sort=-v:refname | head -n1 || true)
           if [ -n "${PREV_TAG:-}" ]; then
-            CHANGES=$(git log --no-merges --pretty=format:'- %s (`%h`)' "${PREV_TAG}..HEAD" | awk '!/^- chore\(release\):/' || true)
+            CHANGES=$(git log --no-merges --pretty=format:'- %s (`%h`)' "${PREV_TAG}..HEAD" | awk '!/^- chore\(release\):/ && !/(skip ci|ci skip|no ci|skip actions|actions skip)/' || true)
             COMPARE="https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
           else
-            CHANGES=$(git log --no-merges --pretty=format:'- %s (`%h`)' -20 | awk '!/^- chore\(release\):/' || true)
+            CHANGES=$(git log --no-merges --pretty=format:'- %s (`%h`)' -20 | awk '!/^- chore\(release\):/ && !/(skip ci|ci skip|no ci|skip actions|actions skip)/' || true)
             COMPARE=""
           fi
           if [ -z "${CHANGES:-}" ]; then
