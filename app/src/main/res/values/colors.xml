@@ -10,4 +10,16 @@
     <color name="err">#FF6B7A</color>
     <color name="off">#8A94B8</color>
     <color name="launcher_bg">#1A222D</color>
+    <color name="br_bg">#060914</color>
+    <color name="br_surface">#13192C</color>
+    <color name="br_surface_bar">#0D1321</color>
+    <color name="br_tab_active">#0F1B3D</color>
+    <color name="br_circle">#101523</color>
+    <color name="br_border">#232D4D</color>
+    <color name="br_border_soft">#1B2340</color>
+    <color name="br_border_tab">#22305C</color>
+    <color name="br_divider">#1F273B</color>
+    <color name="br_icon">#FFFFFF</color>
+    <color name="br_icon_dim">#5B6486</color>
+    <color name="br_hint">#8B97BD</color>
 </resources>

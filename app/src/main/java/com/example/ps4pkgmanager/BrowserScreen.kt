@@ -189,19 +189,23 @@ class BrowserScreen(
 
     private fun buildUi() {
         val ctx = activity
-        val root = FrameLayout(ctx).apply { setBackgroundColor(ctx.getColor(R.color.bg_dark)) }
+        val root = FrameLayout(ctx).apply { setBackgroundColor(ctx.getColor(R.color.br_bg)) }
         screen = root
 
         val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         root.addView(column, FrameLayout.LayoutParams(match, match))
 
-        // Fila superior: cerrar navegador, pestañas visibles y nueva pestaña.
+        // Fila superior tipo Chrome/Mozilla: Inicio, pestañas, nueva pestaña, contador y menú.
         val top = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(8), dp(8), 0)
+            setPadding(dp(10), dp(8), dp(10), dp(4))
         }
-        top.addView(iconGlyph(R.drawable.ic_close) { close() }, LinearLayout.LayoutParams(dp(38), dp(38)))
+
+        val btnHome = iconGlyph(R.drawable.ic_br_home) {
+            (active ?: newTab()).web.loadUrl(SUPERPSX_HOME)
+        }
+        top.addView(btnHome, LinearLayout.LayoutParams(dp(40), dp(40)))
 
         val tabsScroll = HorizontalScrollView(ctx).apply {
             isHorizontalScrollBarEnabled = false
@@ -214,38 +218,63 @@ class BrowserScreen(
         tabsScroll.addView(tabsRow, FrameLayout.LayoutParams(wrap, match))
         top.addView(
             tabsScroll,
-            LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+            LinearLayout.LayoutParams(0, dp(40), 1f).apply {
                 marginStart = dp(6)
                 marginEnd = dp(6)
             }
         )
-        top.addView(glyph("+") { newTab().web.loadUrl(SUPERPSX_HOME) }, LinearLayout.LayoutParams(dp(38), dp(38)))
+
+        val btnPlus = iconGlyph(R.drawable.ic_br_plus) {
+            newTab().web.loadUrl(SUPERPSX_HOME)
+        }.apply { setBackgroundResource(R.drawable.bg_br_circle) }
+        top.addView(btnPlus, LinearLayout.LayoutParams(dp(40), dp(40)))
+
+        val tabCounter = label("1", 13f, ctx.getColor(R.color.br_icon), true, Gravity.CENTER).apply {
+            setBackgroundResource(R.drawable.bg_br_counter)
+        }
+        top.addView(tabCounter, LinearLayout.LayoutParams(dp(32), dp(32)).apply {
+            marginStart = dp(6)
+        })
+
+        val btnMore = iconGlyph(R.drawable.ic_br_more) {
+            showBrowserMenu(top)
+        }
+        top.addView(btnMore, LinearLayout.LayoutParams(dp(40), dp(40)))
+
+        tabsRow.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+            override fun onChildViewAdded(parent: View, child: View) {
+                tabCounter.text = tabsRow.childCount.toString()
+            }
+            override fun onChildViewRemoved(parent: View, child: View) {
+                tabCounter.text = tabsRow.childCount.toString()
+            }
+        })
+
         column.addView(top, LinearLayout.LayoutParams(match, wrap))
 
-        // Fila de navegacion: atras, adelante, recargar/parar, direccion y modo.
-        val nav = LinearLayout(ctx).apply {
+        // Barra de dirección completa tipo Chrome/Mozilla.
+        val addressPill = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(12), 0, dp(8), 0)
+            setBackgroundResource(R.drawable.bg_br_address)
         }
-        nav.addView(iconGlyph(R.drawable.ic_back) { active?.web?.let { if (it.canGoBack()) it.goBack() } }, LinearLayout.LayoutParams(dp(36), dp(40)))
-        nav.addView(
-            iconGlyph(R.drawable.ic_forward) { active?.web?.let { if (it.canGoForward()) it.goForward() } },
-            LinearLayout.LayoutParams(dp(36), dp(40)).apply { marginStart = dp(4) }
-        )
-        reloadBtn = iconGlyph(R.drawable.ic_reload) { reloadOrStop() }
-        nav.addView(reloadBtn, LinearLayout.LayoutParams(dp(36), dp(40)).apply { marginStart = dp(4) })
+
+        val lock = ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_br_lock)
+        }
+        addressPill.addView(lock, LinearLayout.LayoutParams(dp(20), dp(20)))
 
         address = EditText(ctx).apply {
             setSingleLine(true)
-            textSize = 14f
+            textSize = 16f
             setTextColor(ctx.getColor(R.color.text_primary))
-            setHintTextColor(ctx.getColor(R.color.text_hint))
-            hint = "superpsx.com o busca un juego"
+            setHintTextColor(ctx.getColor(R.color.br_hint))
+            hint = "Buscar o ingresar URL"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
-            setBackgroundResource(R.drawable.bg_field)
-            setPadding(dp(12), 0, dp(12), 0)
+            background = null
+            setPadding(dp(8), 0, dp(8), 0)
             setOnEditorActionListener { _, action, _ ->
                 if (action == EditorInfo.IME_ACTION_GO || action == EditorInfo.IME_ACTION_DONE) {
                     navigateFromAddress()
@@ -255,54 +284,100 @@ class BrowserScreen(
                 }
             }
         }
-        nav.addView(
-            address,
-            LinearLayout.LayoutParams(0, dp(40), 1f).apply {
-                marginStart = dp(6)
-                marginEnd = dp(6)
-            }
-        )
+        addressPill.addView(address, LinearLayout.LayoutParams(0, dp(42), 1f))
 
-        modeBtn = label(if (desktop) "Escritorio" else "Movil", 12f, ctx.getColor(R.color.text_primary), true, Gravity.CENTER)
-        modeBtn.apply {
-            setBackgroundResource(R.drawable.bg_chip)
-            isClickable = true
-            isFocusable = true
-            setPadding(dp(10), 0, dp(10), 0)
-            setOnClickListener { toggleMode() }
-        }
-        nav.addView(modeBtn, LinearLayout.LayoutParams(wrap, dp(40)))
-        column.addView(nav, LinearLayout.LayoutParams(match, wrap))
+        reloadBtn = iconGlyph(R.drawable.ic_br_refresh) { reloadOrStop() }
+        addressPill.addView(reloadBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
 
+        column.addView(addressPill, LinearLayout.LayoutParams(match, dp(42)).apply {
+            marginStart = dp(10)
+            marginEnd = dp(10)
+            bottomMargin = dp(6)
+        })
+
+        val dividerBox = FrameLayout(ctx).apply { setBackgroundColor(ctx.getColor(R.color.br_divider)) }
         progress = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progressTintList = ColorStateList.valueOf(ctx.getColor(R.color.accent))
             visibility = View.GONE
         }
-        column.addView(progress, LinearLayout.LayoutParams(match, dp(3)))
+        dividerBox.addView(progress, FrameLayout.LayoutParams(match, dp(2)).apply {
+            gravity = Gravity.CENTER_VERTICAL
+        })
+        column.addView(dividerBox, LinearLayout.LayoutParams(match, dp(1)))
 
-        content = FrameLayout(ctx).apply { setBackgroundColor(ctx.getColor(R.color.bg_dark)) }
+        modeBtn = label(if (desktop) "Escritorio" else "Movil", 12f, ctx.getColor(R.color.text_primary), true, Gravity.CENTER)
+        modeBtn.visibility = View.GONE
+
+        content = FrameLayout(ctx).apply { setBackgroundColor(ctx.getColor(R.color.br_bg)) }
         column.addView(content, LinearLayout.LayoutParams(match, 0, 1f))
 
-        // Pie: estado de la PS4 y avance de la transferencia, visible sin salir del navegador.
-        val footer = LinearLayout(ctx).apply {
+        // Banda compacta de estado PS4 (D1). Se mantiene visible y el botón descargas la muestra/oculta (D3).
+        val statusStrip = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(10))
-            setBackgroundColor(Color.argb(235, 6, 18, 54))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setBackgroundResource(R.drawable.bg_br_status)
+            visibility = View.GONE
         }
         connPill = label("PS4 sin conectar", 12f, ctx.getColor(R.color.off), true)
-        footer.addView(connPill, LinearLayout.LayoutParams(match, wrap))
+        statusStrip.addView(connPill, LinearLayout.LayoutParams(match, wrap))
         statusView = label("", 12f, ctx.getColor(R.color.text_secondary))
-        statusView.maxLines = 3
+        statusView.maxLines = 2
         statusView.ellipsize = TextUtils.TruncateAt.END
-        footer.addView(statusView, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(2) })
+        statusStrip.addView(statusView, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(2) })
         transferBar = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progressTintList = ColorStateList.valueOf(ctx.getColor(R.color.ok))
             visibility = View.GONE
         }
-        footer.addView(transferBar, LinearLayout.LayoutParams(match, dp(4)).apply { topMargin = dp(6) })
-        column.addView(footer, LinearLayout.LayoutParams(match, wrap))
+        statusStrip.addView(transferBar, LinearLayout.LayoutParams(match, dp(3)).apply { topMargin = dp(4) })
+        column.addView(statusStrip, LinearLayout.LayoutParams(match, wrap).apply {
+            marginStart = dp(8)
+            marginEnd = dp(8)
+            topMargin = dp(4)
+        })
+
+        val bottomBar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_br_bottom)
+        }
+
+        fun bottomIcon(res: Int, enabled: Boolean = true, action: () -> Unit): ImageView {
+            return iconGlyph(res, action).apply {
+                val lp = LinearLayout.LayoutParams(0, dp(52), 1f)
+                layoutParams = lp
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+                alpha = if (enabled) 1f else 0.4f
+                isEnabled = enabled
+            }
+        }
+
+        val backView = bottomIcon(R.drawable.ic_br_back) {
+            active?.web?.let { if (it.canGoBack()) it.goBack() }
+        }.apply { tag = "br_back" }
+        val forwardView = bottomIcon(R.drawable.ic_br_forward, false) {
+            active?.web?.let { if (it.canGoForward()) it.goForward() }
+        }.apply { tag = "br_forward" }
+        val homeView = bottomIcon(R.drawable.ic_br_home) {
+            (active ?: newTab()).web.loadUrl(SUPERPSX_HOME)
+        }
+        val starView = bottomIcon(R.drawable.ic_br_star, false) {}
+        val downloadView = bottomIcon(R.drawable.ic_br_download) {
+            statusStrip.visibility = if (statusStrip.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+
+        bottomBar.addView(backView)
+        bottomBar.addView(forwardView)
+        bottomBar.addView(homeView)
+        bottomBar.addView(starView)
+        bottomBar.addView(downloadView)
+
+        column.addView(bottomBar, LinearLayout.LayoutParams(match, dp(52)).apply {
+            marginStart = dp(8)
+            marginEnd = dp(8)
+            bottomMargin = dp(6)
+        })
 
         applyInsets(root, column)
         activity.setContentView(root)
@@ -366,26 +441,31 @@ class BrowserScreen(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), 0, dp(4), 0)
-            setBackgroundResource(R.drawable.bg_chip)
+            setBackgroundResource(R.drawable.bg_br_tab_inactive)
             isClickable = true
             isFocusable = true
             setOnClickListener { select(tab) }
         }
+        val cloud = ImageView(activity).apply {
+            setImageResource(R.drawable.ic_br_cloud_download)
+        }
+        chip.addView(cloud, LinearLayout.LayoutParams(dp(20), dp(20)))
         val title = TextView(activity).apply {
-            textSize = 12f
+            textSize = 14f
             setTextColor(activity.getColor(R.color.text_primary))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(120)
+            maxWidth = dp(150)
             text = "Nueva pestaña"
+            setPadding(dp(6), 0, 0, 0)
         }
         chip.addView(title, LinearLayout.LayoutParams(wrap, wrap))
         val close = ImageView(activity).apply {
-            setImageResource(R.drawable.ic_close)
+            setImageResource(R.drawable.ic_br_close)
             setOnClickListener { closeTab(tab) }
         }
-        chip.addView(close, LinearLayout.LayoutParams(dp(16), dp(16)))
-        tabsRow.addView(chip, LinearLayout.LayoutParams(wrap, dp(32)).apply { marginEnd = dp(6) })
+        chip.addView(close, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(4) })
+        tabsRow.addView(chip, LinearLayout.LayoutParams(wrap, dp(40)).apply { marginEnd = dp(6) })
         tab.strip = chip
         tab.titleView = title
     }
@@ -394,7 +474,7 @@ class BrowserScreen(
         active = tab
         tabs.forEach {
             it.web.visibility = if (it === tab) View.VISIBLE else View.GONE
-            it.strip?.setBackgroundResource(if (it === tab) R.drawable.bg_btn_primary else R.drawable.bg_chip)
+            it.strip?.setBackgroundResource(if (it === tab) R.drawable.bg_br_tab_active else R.drawable.bg_br_tab_inactive)
         }
         syncAddress(tab.docUrl)
         refreshConn()
@@ -657,11 +737,27 @@ class BrowserScreen(
     }
 
     private fun syncAddress(url: String) {
+        updateNavState()
         if (!::address.isInitialized || address.hasFocus()) return
         address.setText(if (url == "about:blank") "" else url)
     }
 
     // ───────────────────────── Utilidades de vista ─────────────────────────
+
+    private fun updateNavState() {
+        val back = active?.web?.canGoBack() == true
+        val forward = active?.web?.canGoForward() == true
+        val backView = (screen as? View)?.findViewWithTag<View>("br_back")
+        val forwardView = (screen as? View)?.findViewWithTag<View>("br_forward")
+        backView?.apply {
+            alpha = if (back) 1f else 0.4f
+            isEnabled = back
+        }
+        forwardView?.apply {
+            alpha = if (forward) 1f else 0.4f
+            isEnabled = forward
+        }
+    }
 
     private fun glyph(text: String, onClick: () -> Unit): TextView {
         return TextView(activity).apply {
@@ -685,6 +781,53 @@ class BrowserScreen(
             isFocusable = true
             setOnClickListener { onClick() }
         }
+    }
+
+    private fun showBrowserMenu(anchor: View) {
+        val menu = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setBackgroundResource(R.drawable.bg_br_menu)
+        }
+
+        fun row(text: String, res: Int, action: () -> Unit): LinearLayout {
+            val item = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { action() }
+            }
+            item.addView(ImageView(activity).apply {
+                setImageResource(res)
+            }, LinearLayout.LayoutParams(dp(20), dp(20)))
+            item.addView(label(text, 14f, activity.getColor(R.color.text_primary)), LinearLayout.LayoutParams(wrap, wrap).apply {
+                marginStart = dp(10)
+            })
+            return item
+        }
+
+        menu.addView(row(if (desktop) "Vista: Escritorio" else "Vista: Movil", R.drawable.ic_br_desktop) {
+            toggleMode()
+        })
+        menu.addView(row("Nueva pestaña", R.drawable.ic_br_plus) {
+            newTab().web.loadUrl(SUPERPSX_HOME)
+        })
+        menu.addView(row("Cerrar navegador", R.drawable.ic_br_exit) {
+            close()
+        })
+
+        val popup = android.widget.PopupWindow(
+            menu,
+            dp(210),
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            true
+        ).apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            isOutsideTouchable = true
+        }
+        popup.showAsDropDown(anchor, 0, dp(6), Gravity.END)
     }
 
     private fun label(text: String, size: Float, color: Int, bold: Boolean = false, gravity: Int = Gravity.CENTER_VERTICAL): TextView {
