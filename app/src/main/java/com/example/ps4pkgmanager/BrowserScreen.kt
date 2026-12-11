@@ -676,11 +676,11 @@ class BrowserScreen(
         }
     }
 
-    /** Mismo estilo que glyph(), pero con un icono vectorial en vez de un glifo. */
+    /** Mismo estilo que glyph(), pero con un icono vectorial en vez de un glifo.
+     * Sin fondo: se ve como el glyph de Chrome/Mozilla en la barra de navegación. */
     private fun iconGlyph(res: Int, onClick: () -> Unit): ImageView {
         return ImageView(activity).apply {
             setImageResource(res)
-            setBackgroundResource(R.drawable.bg_chip)
             isClickable = true
             isFocusable = true
             setOnClickListener { onClick() }
