@@ -1,7 +1,6 @@
 package com.example.ps4pkgmanager
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -991,16 +990,19 @@ class MainActivity : Activity() {
     private fun offerSuperpsx() {
         if (mochaGuardShowing || isFinishing) return
         mochaGuardShowing = true
-        AlertDialog.Builder(this)
-            .setTitle(BrowserScreen.GUARD_TITLE)
-            .setMessage(BrowserScreen.GUARD_MESSAGE)
-            .setPositiveButton("Abrir navegador") { _, _ ->
+        showAppDialog(
+            context = this,
+            title = BrowserScreen.GUARD_TITLE,
+            messageLines = listOf(BrowserScreen.GUARD_MESSAGE),
+            positiveLabel = "Abrir navegador",
+            negativeLabel = "Cancelar",
+            onPositive = {
                 mochaGuardShowing = false
                 openBrowser()
-            }
-            .setNegativeButton("Cancelar") { _, _ -> mochaGuardShowing = false }
-            .setOnCancelListener { mochaGuardShowing = false }
-            .show()
+            },
+            onNegative = { mochaGuardShowing = false },
+            onCancel = { mochaGuardShowing = false }
+        )
     }
 
     @Deprecated("Deprecated in Java")

@@ -2,7 +2,6 @@ package com.example.ps4pkgmanager
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
@@ -625,29 +624,34 @@ class BrowserScreen(
     private fun showPkgDialog(pkg: Pkg) {
         if (closed || activity.isFinishing) return
         val mb = pkg.size / 1048576L
-        AlertDialog.Builder(activity)
-            .setTitle("PKG listo para la PS4")
-            .setMessage("${pkg.id}\n$mb MB\n\n¿Enviarlo ahora por el puente?")
-            .setPositiveButton("Enviar a PS4") { _, _ ->
+        showAppDialog(
+            context = activity,
+            title = "PKG listo para la PS4",
+            messageLines = listOf("${pkg.id}", "$mb MB", "¿Enviararlo ahora por el puente?"),
+            positiveLabel = "Enviar a PS4",
+            negativeLabel = "Seguir navegando",
+            onPositive = {
                 note("PKG listo: ${pkg.id}", false)
                 onPkg(pkg)
-            }
-            .setNegativeButton("Seguir navegando") { _, _ -> processNext() }
-            .setOnCancelListener { processNext() }
-            .show()
+            },
+            onNegative = { processNext() },
+            onCancel = { processNext() }
+        )
     }
 
     private fun guard() {
         if (closed || activity.isFinishing) return
         active?.let { syncAddress(it.docUrl) }
-        AlertDialog.Builder(activity)
-            .setTitle(GUARD_TITLE)
-            .setMessage(GUARD_MESSAGE)
-            .setPositiveButton("Abrir SuperPSX") { _, _ ->
-                (active ?: newTab()).web.loadUrl(SUPERPSX_HOME)
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        showAppDialog(
+            context = activity,
+            title = GUARD_TITLE,
+            messageLines = listOf(GUARD_MESSAGE),
+            positiveLabel = "Abrir SuperPSX",
+            negativeLabel = "Cancelar",
+            onPositive = { (active ?: newTab()).web.loadUrl(SUPERPSX_HOME) },
+            onNegative = null,
+            onCancel = null
+        )
     }
 
     private fun applyViewport(web: WebView) {
