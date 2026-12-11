@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
 
 /**
@@ -22,9 +23,11 @@ fun showAppDialog(
     negativeLabel: String?,
     onPositive: (() -> Unit)? = null,
     onNegative: (() -> Unit)? = null,
-    onCancel: (() -> Unit)? = null
+    onCancel: (() -> Unit)? = null,
+    iconRes: Int? = null
 ) {
     val root = LayoutInflater.from(context).inflate(R.layout.dialog_app_action, null)
+    root.findViewById<ImageView>(R.id.daIcon).setImageResource(iconRes ?: R.drawable.ic_plug)
     root.findViewById<TextView>(R.id.daTitle).text = title
     root.findViewById<TextView>(R.id.daMessage).text = messageLines.joinToString("\n")
 

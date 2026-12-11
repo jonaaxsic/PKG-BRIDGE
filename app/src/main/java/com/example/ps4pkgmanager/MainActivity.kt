@@ -1027,9 +1027,10 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        // NO se cierra el relay ni se limpia la conexion: la Activity puede destruirse al
-        // cambiar de app y la conexion debe seguir viva. El servicio de keep-alive la
-        // sostiene; el estado queda en ConnState y se persiste en onPause.
+        // El relay (ServerSocket local) se desconecta al destruir la Activity. El payload
+        // que ya está en la PS4 sigue su curso porque la descarga no depende de la app.
+        relay?.close()
+        relay = null
         browser?.destroy()
         browser = null
         run += 1

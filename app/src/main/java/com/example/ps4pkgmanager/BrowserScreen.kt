@@ -27,6 +27,7 @@ import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -68,7 +69,7 @@ class BrowserScreen(
     private lateinit var connPill: TextView
     private lateinit var transferBar: ProgressBar
     private lateinit var modeBtn: TextView
-    private lateinit var reloadBtn: TextView
+    private lateinit var reloadBtn: ImageView
 
     val isOpen: Boolean get() = !closed && screen != null
 
@@ -200,7 +201,7 @@ class BrowserScreen(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(8), dp(8), 0)
         }
-        top.addView(glyph("\u2715") { close() }, LinearLayout.LayoutParams(dp(38), dp(38)))
+        top.addView(iconGlyph(R.drawable.ic_close) { close() }, LinearLayout.LayoutParams(dp(38), dp(38)))
 
         val tabsScroll = HorizontalScrollView(ctx).apply {
             isHorizontalScrollBarEnabled = false
@@ -227,12 +228,12 @@ class BrowserScreen(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(6), dp(8), dp(6))
         }
-        nav.addView(glyph("\u2190") { active?.web?.let { if (it.canGoBack()) it.goBack() } }, LinearLayout.LayoutParams(dp(36), dp(40)))
+        nav.addView(iconGlyph(R.drawable.ic_back) { active?.web?.let { if (it.canGoBack()) it.goBack() } }, LinearLayout.LayoutParams(dp(36), dp(40)))
         nav.addView(
-            glyph("\u2192") { active?.web?.let { if (it.canGoForward()) it.goForward() } },
+            iconGlyph(R.drawable.ic_forward) { active?.web?.let { if (it.canGoForward()) it.goForward() } },
             LinearLayout.LayoutParams(dp(36), dp(40)).apply { marginStart = dp(4) }
         )
-        reloadBtn = glyph("\u21bb") { reloadOrStop() }
+        reloadBtn = iconGlyph(R.drawable.ic_reload) { reloadOrStop() }
         nav.addView(reloadBtn, LinearLayout.LayoutParams(dp(36), dp(40)).apply { marginStart = dp(4) })
 
         address = EditText(ctx).apply {
@@ -379,15 +380,11 @@ class BrowserScreen(
             text = "Nueva pestaña"
         }
         chip.addView(title, LinearLayout.LayoutParams(wrap, wrap))
-        val close = TextView(activity).apply {
-            text = "\u2715"
-            textSize = 11f
-            gravity = Gravity.CENTER
-            setTextColor(activity.getColor(R.color.text_secondary))
-            setPadding(dp(7), dp(4), dp(7), dp(4))
+        val close = ImageView(activity).apply {
+            setImageResource(R.drawable.ic_close)
             setOnClickListener { closeTab(tab) }
         }
-        chip.addView(close, LinearLayout.LayoutParams(wrap, wrap))
+        chip.addView(close, LinearLayout.LayoutParams(dp(16), dp(16)))
         tabsRow.addView(chip, LinearLayout.LayoutParams(wrap, dp(32)).apply { marginEnd = dp(6) })
         tab.strip = chip
         tab.titleView = title
@@ -627,7 +624,7 @@ class BrowserScreen(
         showAppDialog(
             context = activity,
             title = "PKG listo para la PS4",
-            messageLines = listOf("${pkg.id}", "$mb MB", "¿Enviararlo ahora por el puente?"),
+            messageLines = listOf("PKG listo: ${pkg.id} (${mb} MB)"),
             positiveLabel = "Enviar a PS4",
             negativeLabel = "Seguir navegando",
             onPositive = {
@@ -672,6 +669,17 @@ class BrowserScreen(
             textSize = 18f
             gravity = Gravity.CENTER
             setTextColor(activity.getColor(R.color.text_primary))
+            setBackgroundResource(R.drawable.bg_chip)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+    }
+
+    /** Mismo estilo que glyph(), pero con un icono vectorial en vez de un glifo. */
+    private fun iconGlyph(res: Int, onClick: () -> Unit): ImageView {
+        return ImageView(activity).apply {
+            setImageResource(res)
             setBackgroundResource(R.drawable.bg_chip)
             isClickable = true
             isFocusable = true
