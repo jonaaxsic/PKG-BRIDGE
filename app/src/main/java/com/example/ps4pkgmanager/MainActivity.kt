@@ -30,6 +30,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.io.DataInputStream
+import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
@@ -54,6 +55,15 @@ class NeedsBrowser : Exception()
 enum class Conn { OFF, BUSY, ON }
 
 private enum class Tone { INFO, OK, ERROR }
+
+/** Estado de una tarea ya enviada, confirmado contra la PS4. */
+private enum class TaskState { NONE, ACTIVE, DONE }
+
+private class TaskCheck(
+    val state: TaskState,
+    val taskId: Int = 0,
+    val direct: Boolean = false
+)
 
 class MainActivity : Activity() {
 
@@ -573,6 +583,16 @@ class MainActivity : Activity() {
             return
         }
         val target = host
+        val taskKey = ConnState.taskKey(target, pkg.id, pkg.size)
+        // Solo bloquea aqui el envio que aun no termino de registrarse. Un ACCEPTED guardado se
+        // confirma contra la PS4 mas abajo: si la consola ya no la conoce, se puede reenviar.
+        val existing = ConnState.task(taskKey)
+        if (existing != null && existing.status == "SUBMITTING" &&
+            System.currentTimeMillis() - existing.updatedAt < 120_000
+        ) {
+            say("${pkg.id}\nLa PS4 ya tiene esta descarga en curso. No se envía de nuevo.", Tone.INFO)
+            return
+        }
         setSending(true)
         progress.visibility = View.GONE
         progress.progress = 0
@@ -583,20 +603,57 @@ class MainActivity : Activity() {
             try {
                 say("Conectando con la PS4…")
                 Console.loadPayload(this, target)
-                // El modo puente es el único modo: la PS4 descarga a través del celular, sin guardarse en él
-                val relayUrl = startRelay(pkg, target)
+                val check = checkTask(taskKey, target)
+                if (check.state == TaskState.DONE) {
+                    say("${pkg.id}\nLa descarga ya había terminado en la PS4.", Tone.OK)
+                    runOnUiThread { setSending(false) }
+                    advanceQueue()
+                    return@Thread
+                }
+                if (check.state == TaskState.ACTIVE) {
+                    say("${pkg.id}\nLa PS4 ya tiene esta descarga en curso. Reanudando el progreso…", Tone.INFO)
+                    runOnUiThread { setSending(false) }
+                    if (check.taskId > 0) {
+                        watch(target, check.taskId, pkg.id, mine, taskKey, check.direct)
+                    }
+                    return@Thread
+                }
+                say("Comprobando si el enlace puede descargarse solo…")
+                val direct = PkgNet.probeDirect(pkg.url, pkg.ua ?: ua)
+                val urlToSend = if (direct) {
+                    relay?.close()
+                    relay = null
+                    pkg.url
+                } else {
+                    startRelay(pkg, target)
+                }
+                ConnState.markTask(taskKey, "SUBMITTING", direct = direct)
+                ConnState.persist(this)
                 val body = JSONObject()
-                    .put("url", relayUrl)
+                    .put("url", urlToSend)
                     .put("content_id", pkg.id)
                     .put("size", pkg.size.toString())
                     .put("package_type", pkg.type)
                     .put("patch", if (pkg.patch) "1" else "0")
                 val taskId = post(target, "install", body).getInt("task_id")
-                say("${pkg.id}\nLa PS4 aceptó la descarga. Deja la app abierta hasta que termine.", Tone.OK)
+                ConnState.markTask(taskKey, "ACCEPTED", taskId, direct)
+                ConnState.persist(this)
+                val message = if (direct) {
+                    "${pkg.id}\nLa PS4 aceptó la descarga autónoma. Puedes cerrar la app: la consola sigue sola."
+                } else {
+                    "${pkg.id}\nLa PS4 aceptó la descarga. Este enlace requiere el puente: mantén la app abierta hasta que termine."
+                }
+                say(message, Tone.OK)
                 runOnUiThread { setSending(false) }
-                watch(target, taskId, pkg.id, mine)
+                watch(target, taskId, pkg.id, mine, taskKey, direct)
             } catch (e: Exception) {
-                if (mine == run) {
+                if (isAlreadyQueued(e)) {
+                    ConnState.markTask(taskKey, "ACCEPTED")
+                    ConnState.persist(this)
+                    say("${pkg.id}\nLa PS4 ya tiene esta descarga en cola. No hace falta enviarla otra vez.", Tone.OK)
+                } else if (mine == run) {
+                    ConnState.markTask(taskKey, "FAILED")
+                    ConnState.persist(this)
                     say(
                         "${e.javaClass.simpleName}: ${e.message}\nRevisa las notificaciones de la PS4 antes de reintentar.",
                         Tone.ERROR
@@ -655,12 +712,29 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Consulta el avance cada 3 s hasta que la PS4 termina de descargar. */
-    private fun watch(ip: String, taskId: Int, id: String, mine: Int) {
+    /**
+     * Consulta el avance cada 3 s hasta que la PS4 termina de descargar.
+     *
+     * En modo directo el telefono puede salir de la red: la PS4 sigue bajando sola y el unico
+     * efecto es que ya no podemos leer el progreso. Eso no es un fallo, asi que se avisa y se
+     * deja la tarea como ACCEPTED. En modo puente, perder la red si es un fallo real.
+     */
+    private fun watch(ip: String, taskId: Int, id: String, mine: Int, key: String, direct: Boolean) {
         var completed = false
         while (mine == run && !isDestroyed) {
             Thread.sleep(3000)
-            val p = post(ip, "get_task_progress", JSONObject().put("task_id", taskId))
+            val p = try {
+                post(ip, "get_task_progress", JSONObject().put("task_id", taskId))
+            } catch (e: IOException) {
+                if (direct) {
+                    say(
+                        "$id\nLa PS4 sigue descargando sola. Vuelve a la misma red para ver el progreso.",
+                        Tone.INFO
+                    )
+                    return
+                }
+                throw e
+            }
             if (p.optLong("error") != 0L) {
                 throw IllegalStateException("La PS4 informa el error ${p.optLong("error")}")
             }
@@ -678,7 +752,47 @@ class MainActivity : Activity() {
                 break
             }
         }
-        if (completed) advanceQueue()
+        if (completed) {
+            ConnState.markTask(key, "COMPLETED", taskId)
+            ConnState.persist(this)
+            advanceQueue()
+        }
+    }
+
+    /**
+     * Confirma contra la PS4 el estado de la tarea registrada. Si la consola ya no la conoce,
+     * la marca FAILED y deja reenviar; si terminó, la marca COMPLETED. Ante una duda de red no
+     * reenvía para no duplicar el install.
+     */
+    private fun checkTask(key: String, target: String): TaskCheck {
+        val t = ConnState.task(key) ?: return TaskCheck(TaskState.NONE)
+        if (t.status != "ACCEPTED" || t.taskId <= 0) return TaskCheck(TaskState.NONE)
+        return try {
+            val p = post(target, "get_task_progress", JSONObject().put("task_id", t.taskId))
+            if (p.optLong("error") != 0L) {
+                ConnState.markTask(key, "FAILED", t.taskId)
+                ConnState.persist(this)
+                TaskCheck(TaskState.NONE)
+            } else {
+                val total = p.optLong("length_total")
+                val done = p.optLong("transferred_total")
+                if (total > 0 && done >= total) {
+                    ConnState.markTask(key, "COMPLETED", t.taskId)
+                    ConnState.persist(this)
+                    TaskCheck(TaskState.DONE, t.taskId, t.direct)
+                } else {
+                    TaskCheck(TaskState.ACTIVE, t.taskId, t.direct)
+                }
+            }
+        } catch (e: Exception) {
+            TaskCheck(TaskState.ACTIVE, t.taskId, t.direct)
+        }
+    }
+
+    /** El payload responde en espanol cuando el PKG ya esta instalado o en cola. */
+    private fun isAlreadyQueued(e: Exception): Boolean {
+        val text = (e.message ?: "").lowercase()
+        return text.contains("ya instalado") || text.contains("en cola")
     }
 
     // ───────────────────────── Modo puente (relay) ─────────────────────────

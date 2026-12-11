@@ -20,11 +20,25 @@ La aplicación funciona como un puente entre el enlace del archivo PKG y la PS4:
 
 El archivo PKG **no se guarda en el teléfono**. El teléfono solo transmite la información y el enlace de descarga a la consola, y la PS4 realiza la descarga e instalación.
 
+## Descarga autónoma (V1.0)
+
+Cuando el enlace final del PKG se puede descargar sin cookies ni Referer (por ejemplo, los enlaces
+firmados de MoCha y SuperPSX), la app envía esa URL directamente a la consola:
+
+- La PS4 descarga **desde el servidor del archivo**, no a través del teléfono.
+- Puedes cerrar la app, apagar el teléfono o sacarlo de la red: la descarga continúa en la PS4,
+  siempre que la consola siga conectada a un Wi-Fi con Internet.
+- La comprobación se hace desde el teléfono, en la misma red que la PS4.
+- Si el enlace requiere cookies o Referer, la app usa el modo puente y muestra el aviso de
+  mantenerla abierta hasta que la descarga termine.
+- La cola de varios PKG se envía en orden desde la app: solo la descarga en curso continúa sin el
+  teléfono; la siguiente espera a que la app vuelva a la red y confirme que terminó la anterior.
+
 ## Compatibilidad
 
 - Compatible con consolas PS4 que tengan **GoldHEN activo** y el **Payload Server activo**.
 - Compatible con dispositivos Android **8.0 o superior**.
-- Requiere que el teléfono y la PS4 puedan comunicarse por la misma red.
+- Requiere que el teléfono y la PS4 estén en la misma red para conectar y enviar la tarea. Después de un envío directo, el teléfono ya no es necesario.
 - Permite gestionar archivos PKG base, actualizaciones y DLC mediante una cola secuencial.
 
 ## Configuración de conexión

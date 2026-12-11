@@ -2,6 +2,17 @@ package com.example.ps4pkgmanager
 
 import android.content.Context
 import java.net.ServerSocket
+import java.util.concurrent.ConcurrentHashMap
+
+/** Última tarea enviada a una PS4, identificada por host + content_id + tamaño. */
+class TaskRecord(
+    val key: String,
+    @Volatile var status: String,
+    @Volatile var taskId: Int,
+    @Volatile var updatedAt: Long,
+    /** true si la PS4 la descarga con el enlace directo (no depende del puente). */
+    @Volatile var direct: Boolean
+)
 
 /**
  * Estado de conexión. Vive fuera de la Activity para sobrevivir a destrucción y recreación.
@@ -21,6 +32,25 @@ object ConnState {
     /** Cola de PKG pendientes (base -> update -> DLC), en orden. */
     @Volatile var queue: MutableList<String> = mutableListOf()
 
+    /** Tareas enviadas a la PS4, para no repetir el mismo install. */
+    val tasks: MutableMap<String, TaskRecord> = ConcurrentHashMap()
+
+    fun taskKey(host: String, id: String, size: Long): String = "$host/$id/$size"
+
+    fun markTask(key: String, status: String, taskId: Int = 0, direct: Boolean? = null) {
+        val previous = tasks[key]
+        val id = if (taskId != 0) taskId else (previous?.taskId ?: 0)
+        tasks[key] = TaskRecord(
+            key,
+            status,
+            id,
+            System.currentTimeMillis(),
+            direct ?: previous?.direct ?: false
+        )
+    }
+
+    fun task(key: String): TaskRecord? = tasks[key]
+
     private const val PREF = "conn_state"
 
     /** Guarda todo el estado. Se llama en onPause, que es el último punto fiable antes de irse. */
@@ -38,6 +68,7 @@ object ConnState {
             .putBoolean("pkg_patch", p?.patch ?: false)
             .putString("pkg_referer", p?.referer ?: "")
             .putString("pkg_ua", p?.ua ?: "")
+            .putString("tasks", tasks.values.joinToString("\n") { "${it.key}|${it.status}|${it.taskId}|${it.updatedAt}|${if (it.direct) 1 else 0}" })
             .apply()
     }
 
@@ -51,6 +82,20 @@ object ConnState {
         url = s.getString("url", "") ?: ""
         queue = (s.getString("queue", "") ?: "")
             .split("\n").map { it.trim() }.filter { it.startsWith("http") }.toMutableList()
+        tasks.clear()
+        (s.getString("tasks", "") ?: "").split("\n").forEach { line ->
+            val parts = line.split("|")
+            if (parts.size >= 4) {
+                val record = TaskRecord(
+                    key = parts[0],
+                    status = if (parts[1] == "SUBMITTING") "UNKNOWN" else parts[1],
+                    taskId = parts[2].toIntOrNull() ?: 0,
+                    updatedAt = parts[3].toLongOrNull() ?: 0L,
+                    direct = parts.size > 4 && parts[4] == "1"
+                )
+                tasks[record.key] = record
+            }
+        }
         val h = s.getString("host", "") ?: ""
         val pkgUrl = s.getString("pkg_url", "") ?: ""
         resolved = if (pkgUrl.isNotEmpty()) {

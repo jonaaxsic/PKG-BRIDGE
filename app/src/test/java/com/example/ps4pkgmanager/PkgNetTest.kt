@@ -2,6 +2,8 @@ package com.example.ps4pkgmanager
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -172,6 +174,50 @@ class PkgNetTest {
         assertThrows(NeedsBrowser::class.java) {
             PkgNet.inspect("${server.base}/cf", "https://mocha.my/share/x", "UA") { null }
         }
+    }
+
+    @Test
+    fun `probeDirect accepts a public pkg without cookies or referer`() {
+        server.handler = {
+            Res(206, mapOf("Content-Range" to "bytes 0-127/43523964928"), pkgHeader("CUSA34386", 0, false))
+        }
+
+        assertTrue(PkgNet.probeDirect("${server.base}/signed", "UA"))
+
+        val req = server.requests.single()
+        assertEquals("bytes=0-127", req.headers["range"])
+        assertEquals("UA", req.headers["user-agent"])
+        assertNull(req.headers["cookie"])
+        assertNull(req.headers["referer"])
+    }
+
+    @Test
+    fun `probeDirect follows a redirect to the signed url`() {
+        server.handler = { req ->
+            if (req.path == "/download") {
+                Res(307, mapOf("Location" to "/signed"))
+            } else {
+                Res(206, mapOf("Content-Range" to "bytes 0-127/1000"), pkgHeader("CUSA34386", 0, false))
+            }
+        }
+
+        assertTrue(PkgNet.probeDirect("${server.base}/download", "UA"))
+    }
+
+    @Test
+    fun `probeDirect rejects a challenge`() {
+        server.handler = {
+            Res(403, mapOf("Content-Type" to "text/html; charset=UTF-8"), "<html>cloudflare</html>".toByteArray())
+        }
+
+        assertFalse(PkgNet.probeDirect("${server.base}/blocked", "UA"))
+    }
+
+    @Test
+    fun `probeDirect rejects a body that is not a pkg`() {
+        server.handler = { Res(206, mapOf("Content-Range" to "bytes 0-127/1000"), ByteArray(128)) }
+
+        assertFalse(PkgNet.probeDirect("${server.base}/fake", "UA"))
     }
 
     /** Cabecera PKG sintetica con el mismo layout que lee `inspect()`: magic, id, tipo y patch. */

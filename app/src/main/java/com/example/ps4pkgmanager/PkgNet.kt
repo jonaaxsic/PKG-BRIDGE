@@ -35,14 +35,16 @@ object PkgNet {
         range: String?,
         ref: String?,
         agent: String,
+        connectMs: Int = 15000,
+        readMs: Int = 60000,
         cookies: (String) -> String? = { null }
     ): HttpURLConnection {
         var current = link
         for (hop in 0 until 8) {
             val c = URL(current).openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
-            c.connectTimeout = 15000
-            c.readTimeout = 60000
+            c.connectTimeout = connectMs
+            c.readTimeout = readMs
             c.setRequestProperty("User-Agent", agent)
             c.setRequestProperty("Accept", "*/*")
             c.setRequestProperty("Accept-Encoding", "identity")
@@ -69,6 +71,34 @@ object PkgNet {
             code == 403 || code == 429 || code == 503
     }
 
+    /**
+     * Comprueba si el enlace final se puede descargar sin las cookies ni el Referer del WebView.
+     * Es la condicion para que la PS4 descargue sola: si responde un PKG por rangos, el relay
+     * del celular no hace falta. Cualquier duda (403, HTML, timeout) devuelve false y se usa
+     * el puente de siempre.
+     */
+    fun probeDirect(url: String, agent: String): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            val c = open(url, "bytes=0-127", null, agent, connectMs = 8000, readMs = 12000) { null }
+            conn = c
+            val code = c.responseCode
+            if (code != 206 && code != 200) {
+                false
+            } else if (isChallenge(c, code)) {
+                false
+            } else {
+                val head = ByteArray(4)
+                DataInputStream(c.inputStream).readFully(head)
+                head.contentEquals(byteArrayOf(0x7F, 0x43, 0x4E, 0x54))
+            }
+        } catch (e: Exception) {
+            false
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     /** Lee solo los primeros 128 bytes del enlace para validar que es un PKG. */
     fun inspect(
         link: String,
@@ -76,7 +106,7 @@ object PkgNet {
         agent: String,
         cookies: (String) -> String? = { null }
     ): Pkg {
-        val c = open(link, "bytes=0-127", ref, agent, cookies)
+        val c = open(link, "bytes=0-127", ref, agent, cookies = cookies)
         try {
             val code = c.responseCode
             if (isChallenge(c, code)) throw NeedsBrowser()
