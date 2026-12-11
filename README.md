@@ -70,3 +70,9 @@ Desplaza las capturas horizontalmente para ver el funcionamiento de la aplicaci�
 - La aplicación no proporciona juegos, enlaces de juegos ni ningún otro tipo de contenido.
 - No es una tienda ni un catálogo de contenido.
 - Solo funciona como gestor y puente de instalación para archivos PKG proporcionados por el usuario.
+
+## Versiones
+
+- Cada push a `main` compila y ejecuta los tests, pero **no publica una release**.
+- Una versión nueva se publica solo al lanzar manualmente el workflow **Build and Release APK** (Actions → Run workflow) e indicar el número, por ejemplo `1.1` o `1.0.1`.
+- Los cambios entre releases se acumulan en la misma versión hasta que se decida publicar la siguiente. El `versionCode` se incrementa solo en cada release.
