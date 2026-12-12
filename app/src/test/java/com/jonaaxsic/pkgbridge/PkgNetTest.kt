@@ -87,7 +87,10 @@ class PkgNetTest {
             "PkgBridge/1.0"
         ) { null }
 
-        val request = server.requests.single()
+        // El primer request es la inspeccion; despues inspect() sondea el enlace sin
+        // Referer ni cookies (probeDirect) para decidir el modo que se le avisa al usuario.
+        val request = server.requests.first()
+        assertEquals("/download", request.path)
         assertEquals("bytes=0-127", request.headers["range"])
         assertEquals("https://mocha.my/share/QaFE15", request.headers["referer"])
         assertEquals("CUSA34386", pkg.id)
