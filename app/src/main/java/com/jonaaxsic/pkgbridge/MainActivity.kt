@@ -582,7 +582,7 @@ class MainActivity : Activity() {
                         autoSend = false
                         say(
                             "El enlace capturado sigue pidiendo verificación (Cloudflare o sesión vencida). " +
-                                "Pega el enlace otra vez y completa la verificación en la página.",
+                                "Vuelve a la página, completa la verificación y toca Descargar otra vez.",
                             Tone.ERROR
                         )
                     } else if (BrowserScreen.isSuperpsxHost(link)) {
@@ -805,8 +805,15 @@ class MainActivity : Activity() {
     private fun isChallenge(c: HttpURLConnection, code: Int): Boolean = PkgNet.isChallenge(c, code)
 
     /** Lee solo los primeros 128 bytes del enlace para validar que es un PKG. */
-    private fun inspect(link: String, ref: String? = referer, agent: String = ua): Pkg =
-        PkgNet.inspect(link, ref, agent) { cookiesFor(it) }
+    private fun inspect(link: String, ref: String? = referer, agent: String = ua): Pkg {
+        // Un enlace pegado a mano llega sin Referer y los sitios con anti-hotlink lo rechazan
+        // con 403 (AkiraBox). Se usa el propio origen de la URL como Referer; nunca se simula
+        // otra pagina. SuperPSX/MoCha quedan fuera: su Referer real solo lo aporta el WebView.
+        val effective = ref ?: link.takeIf {
+            !ChainPolicy.isSuperpsxHost(it) && !ChainPolicy.isMochaHost(it)
+        }?.let { PkgNet.originReferer(it) }
+        return PkgNet.inspect(link, effective, agent) { cookiesFor(it) }
+    }
 
     private fun post(ip: String, path: String, body: JSONObject): JSONObject {
         val c = URL("http://$ip:12800/api/$path").openConnection() as HttpURLConnection

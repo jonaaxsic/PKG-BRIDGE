@@ -206,6 +206,27 @@ class PkgNetTest {
     }
 
     @Test
+    fun `inspect reports an expired link instead of a challenge`() {
+        server.handler = { Res(403, mapOf("Content-Type" to "text/plain"), "Forbidden".toByteArray()) }
+
+        val error = assertThrows(IllegalStateException::class.java) {
+            PkgNet.inspect("${server.base}/expired", "https://akirabox.to/x/file", "UA") { null }
+        }
+        assertTrue(error.message!!.contains("403"))
+        assertTrue(error.message!!.contains("vencido"))
+    }
+
+    @Test
+    fun `inspect reports rate limiting instead of a challenge`() {
+        server.handler = { Res(429, mapOf("Content-Type" to "application/json"), "{}".toByteArray()) }
+
+        val error = assertThrows(IllegalStateException::class.java) {
+            PkgNet.inspect("${server.base}/limit", null, "UA") { null }
+        }
+        assertTrue(error.message!!.contains("limitando"))
+    }
+
+    @Test
     fun `probeDirect rejects a challenge`() {
         server.handler = {
             Res(403, mapOf("Content-Type" to "text/html; charset=UTF-8"), "<html>cloudflare</html>".toByteArray())
@@ -219,6 +240,46 @@ class PkgNetTest {
         server.handler = { Res(206, mapOf("Content-Range" to "bytes 0-127/1000"), ByteArray(128)) }
 
         assertFalse(PkgNet.probeDirect("${server.base}/fake", "UA"))
+    }
+
+    @Test
+    fun `originReferer uses only the origin of the link`() {
+        assertEquals(
+            "https://eeur1.akirabox.com/",
+            PkgNet.originReferer(
+                "https://eeur1.akirabox.com/uploads/users/x/FIFA%20C.pkg?access=1797196183781.abc"
+            )
+        )
+        assertEquals(
+            "http://192.168.1.50:9999/",
+            PkgNet.originReferer("http://192.168.1.50:9999/game.pkg")
+        )
+        assertEquals(
+            "https://stor3.zeppla.online/",
+            PkgNet.originReferer("https://STOR3.Zeppla.online/abc/x.pkg")
+        )
+        assertNull(PkgNet.originReferer("no es una url"))
+        assertNull(PkgNet.originReferer("ftp://192.168.1.50/game.pkg"))
+        assertNull(PkgNet.originReferer(""))
+    }
+
+    @Test
+    fun `inspect sends the origin referer that a hotlink protected site requires`() {
+        // Como AkiraBox: sin Referer del propio sitio responde 403 text/plain; con el, sirve el PKG.
+        server.handler = { req ->
+            if (req.headers["referer"] == PkgNet.originReferer("${server.base}/x.pkg")) {
+                Res(206, mapOf("Content-Range" to "bytes 0-127/1000"), pkgHeader("CUSA00027", 27, false))
+            } else {
+                Res(403, mapOf("Content-Type" to "text/plain"), "Access denied".toByteArray())
+            }
+        }
+
+        val link = "${server.base}/x.pkg?access=1"
+        val pkg = PkgNet.inspect(link, PkgNet.originReferer(link), "UA") { null }
+
+        assertEquals(1000, pkg.size)
+        assertEquals("PS4AC", pkg.type)
+        assertEquals(PkgNet.originReferer(link), pkg.referer)
     }
 
     @Test

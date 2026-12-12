@@ -862,7 +862,8 @@ class BrowserScreen(
                 }.onFailure { e ->
                     if (download.chain || download.fromActive) {
                         val text = if (e is NeedsBrowser) {
-                            "La descarga pide verificacion. Completa el desafio en la pagina y toca Descargar otra vez."
+                            "La pagina todavia pide verificacion. Marca la casilla \"Verifique que es un ser humano\", " +
+                                "espera a que el boton quede habilitado y recien ahi toca Descargar."
                         } else {
                             "Ese enlace no era un PKG. ${e.message ?: "Sin detalles."}"
                         }

@@ -2,6 +2,7 @@ package com.jonaaxsic.pkgbridge
 
 import java.io.DataInputStream
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.nio.ByteBuffer
 
@@ -55,6 +56,28 @@ object PkgNet {
     }
 
     /**
+     * Referer para un enlace que llega sin pagina de origen (pegado a mano). Los sitios con
+     * proteccion anti-hotlink (p. ej. AkiraBox) exigen un Referer de su propio dominio y
+     * responden 403 sin el (evidencia L5); el origen del propio enlace es el Referer honesto:
+     * nunca se simula otra pagina. Solo http(s); null si la URL no permite derivarlo.
+     */
+    fun originReferer(link: String): String? {
+        return try {
+            val uri = URI(link)
+            val scheme = uri.scheme?.lowercase()
+            val host = uri.host?.lowercase()
+            if ((scheme != "http" && scheme != "https") || host.isNullOrBlank()) {
+                null
+            } else {
+                val port = if (uri.port == -1) "" else ":${uri.port}"
+                "$scheme://$host$port/"
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
      * Abre el enlace como lo haria el navegador: mismo User-Agent, cookies del WebView (cf_clearance,
      * sesion) y Referer. Sigue las redirecciones a mano (incluido http<->https) y reenvia las cookies
      * que correspondan a cada salto.
@@ -93,11 +116,15 @@ object PkgNet {
         throw IllegalStateException("Demasiadas redirecciones.")
     }
 
+    /**
+     * Una pagina de verificacion se reconoce por su contenido (HTML o cabecera de Cloudflare),
+     * no por el codigo: un 403/429/503 sin cuerpo HTML es un rechazo del servidor, no un captcha,
+     * y merece un mensaje distinto ("enlace vencido o atado a la sesion").
+     */
     fun isChallenge(c: HttpURLConnection, code: Int): Boolean {
         val type = c.contentType
         return (type != null && type.startsWith("text/html")) ||
-            c.getHeaderField("cf-mitigated") != null ||
-            code == 403 || code == 429 || code == 503
+            c.getHeaderField("cf-mitigated") != null
     }
 
     /**
@@ -143,6 +170,17 @@ object PkgNet {
                 throw IllegalStateException("El servidor respondió $code (${c.contentType}): la URL parece incompleta.")
             }
             if (isChallenge(c, code)) throw NeedsBrowser()
+            if (code == 403) {
+                throw IllegalStateException(
+                    "El servidor rechazo el enlace (HTTP 403). Puede estar vencido o atado a la " +
+                        "sesion del navegador: volve a la pagina y genera uno nuevo."
+                )
+            }
+            if (code == 429 || code == 503) {
+                throw IllegalStateException(
+                    "El servidor esta limitando las descargas (HTTP $code). Espera un momento y reintenta."
+                )
+            }
             if (code != 206 && code != 200) {
                 throw IllegalStateException("El servidor respondio $code (${c.contentType}).")
             }
