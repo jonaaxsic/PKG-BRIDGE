@@ -220,6 +220,9 @@ jobs:
             --title "PKG-BRIDGE V${{ steps.version.outputs.name }}" \
             --notes-file release-notes.md \
             --latest
+          # Reafirmar el badge Latest: create --latest puede quedar pisado por la
+          # creacion del tag en la misma ejecucion.
+          gh release edit "${{ steps.version.outputs.tag }}" --latest
 
       - name: Guardar artifact
         uses: actions/upload-artifact@v4
