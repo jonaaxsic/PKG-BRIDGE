@@ -39,10 +39,9 @@ jobs:
         with:
           gradle-version: 8.9
 
-      # La release manual usa una clave propia y persistente. Si faltan los secretos, el job
-      # falla antes de compilar en vez de publicar un APK firmado con una clave efimera.
+      # La firma persistente se usa en main y en releases: el artifact de main se instala
+      # encima de la app actual (misma clave) y un release nunca cambia de firma.
       - name: Configurar firma de release
-        if: github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.PKG_BRIDGE_KEYSTORE_BASE64 }}
@@ -53,7 +52,7 @@ jobs:
           set -euo pipefail
           if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${STORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
             echo "Faltan los secretos de firma: PKG_BRIDGE_KEYSTORE_BASE64, PKG_BRIDGE_KEYSTORE_PASSWORD, PKG_BRIDGE_KEY_ALIAS y PKG_BRIDGE_KEY_PASSWORD." >&2
-            echo "Una release no se publica con una firma distinta a la version instalada." >&2
+            echo "Un build sin la firma de la app no se puede instalar encima de la version actual." >&2
             exit 1
           fi
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore.jks
@@ -126,13 +125,18 @@ jobs:
       - name: Compilar release
         run: gradle assembleRelease
 
-      - name: Verificar firma (solo release manual)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Verificar firma
         shell: bash
         run: |
           set -euo pipefail
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n1)
-          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk 2>&1 | tee certs.txt
+          # El artifact de main se instala encima de V1.0.2 solo si conserva la clave de la app.
+          CERT_SHA="20876f525c4606ef1462d329e96defc9c9e5844bed1974c6e6c2eca3bfd2b537"
+          if ! grep -qi "$CERT_SHA" certs.txt; then
+            echo "El APK no está firmado con la clave de release esperada ($CERT_SHA)." >&2
+            exit 1
+          fi
 
       - name: Preparar APK
         id: apk

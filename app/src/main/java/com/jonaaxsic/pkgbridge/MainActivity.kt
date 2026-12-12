@@ -17,6 +17,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -52,7 +53,8 @@ class Pkg(
     val type: String,
     val patch: Boolean,
     val referer: String? = null,  // pagina real que entrego la descarga (MoCha, etc.)
-    val ua: String? = null        // User-Agent con el que se capturo el enlace
+    val ua: String? = null,       // User-Agent con el que se capturo el enlace
+    var mode: TransferMode = TransferMode.RELAY  // modo real que se avisa al usuario
 )
 
 class NeedsBrowser : Exception()
@@ -96,6 +98,24 @@ class MainActivity : Activity() {
     private lateinit var tvStatus: TextView
     private lateinit var btnBrowser: View
     private lateinit var tvVersion: TextView
+    private lateinit var btnTransfers: View
+    private lateinit var btnSettings: View
+    private lateinit var settingsBadge: View
+    private lateinit var tvMode: View
+    private lateinit var tvModeText: TextView
+    private lateinit var ivMode: ImageView
+    private lateinit var progressBlock: View
+    private lateinit var tvPercent: TextView
+    private lateinit var tvProgressDetail: TextView
+    private lateinit var banner: View
+    private lateinit var tvBanner: TextView
+    private lateinit var ivBanner: ImageView
+    private lateinit var splash: View
+    private lateinit var transferCard: View
+    private var settings: SettingsScreen? = null
+    private val bannerHide = Runnable { banner.visibility = View.GONE }
+    private var lastStatsDone = 0L
+    private var lastStatsAt = 0L
     private lateinit var prefs: BrowserPreferences
 
     // Estado
@@ -165,8 +185,34 @@ class MainActivity : Activity() {
         tvStatus = findViewById(R.id.tvStatus)
         btnBrowser = findViewById(R.id.btnBrowser)
         tvVersion = findViewById(R.id.tvVersion)
-        tvVersion.text = "PKG BRIDGE V" + (packageManager.getPackageInfo(packageName, 0).versionName ?: "")
+        btnTransfers = findViewById(R.id.btnTransfers)
+        btnSettings = findViewById(R.id.btnSettings)
+        settingsBadge = findViewById(R.id.settingsBadge)
+        tvMode = findViewById(R.id.tvMode)
+        tvModeText = findViewById(R.id.tvModeText)
+        ivMode = findViewById(R.id.ivMode)
+        progressBlock = findViewById(R.id.progressBlock)
+        tvPercent = findViewById(R.id.tvPercent)
+        tvProgressDetail = findViewById(R.id.tvProgressDetail)
+        banner = findViewById(R.id.banner)
+        tvBanner = findViewById(R.id.tvBanner)
+        ivBanner = findViewById(R.id.ivBanner)
+        splash = findViewById(R.id.splash)
+        transferCard = findViewById(R.id.transferCard)
+        val version = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        tvVersion.text = "PKG BRIDGE V$version"
+        findViewById<TextView>(R.id.splashVersion).text = "V$version"
         prefs = BrowserPreferences(this)
+        settings = SettingsScreen(
+            activity = this,
+            view = findViewById(R.id.screenSettings),
+            prefs = prefs,
+            onOpenUrl = { url ->
+                settings?.close()
+                openBrowser(url)
+            },
+            onMessage = { text -> showInfoBanner(text) }
+        )
 
         // Campo URL: el teclado no debe taparlo y el texto completo debe poder seleccionarse
         // para borrarlo de una vez (URL de copiar y pegar). El toque simple coloca el cursor;
@@ -223,6 +269,14 @@ class MainActivity : Activity() {
         }
         btnPaste.setOnClickListener { paste() }
         btnBrowser.setOnClickListener { openBrowser() }
+        btnTransfers.setOnClickListener {
+            scroll.smoothScrollTo(0, transferCard.top)
+        }
+        btnSettings.setOnClickListener {
+            settingsBadge.visibility = View.GONE
+            settings?.open()
+        }
+        findViewById<View>(R.id.btnBannerClose).setOnClickListener { hideBanner() }
         btnQueueAdd.setOnClickListener { enqueueCurrent() }
         btnQueueClear.setOnClickListener {
             ConnState.queue.clear()
@@ -244,6 +298,7 @@ class MainActivity : Activity() {
                 resolved = null
                 resolving = false
                 autoSend = false
+                hideMode()
                 refreshSend()
                 val text = t?.toString()?.trim().orEmpty()
                 if (text.isEmpty()) {
@@ -265,6 +320,17 @@ class MainActivity : Activity() {
         say("Ingresa la IP del payload de tu PS4, activa el PayLoader en GoldHEN y toca Conectar.")
         renderQueue()
         shared(intent)
+
+        // Splash corto: la app ya esta lista; solo cubre el primer dibujado.
+        splash.postDelayed({
+            if (isFinishing) return@postDelayed
+            splash.animate()
+                .alpha(0f)
+                .setDuration(220)
+                .withEndAction { splash.visibility = View.GONE }
+                .start()
+        }, 700)
+        checkUpdatesSilently()
     }
 
     // ───────────────────────── Interfaz ─────────────────────────
@@ -393,16 +459,114 @@ class MainActivity : Activity() {
             }
             statusBox.setBackgroundResource(bg)
             ivStatus.setColorFilter(getColor(tint))
+            // El banner inferior avisa lo importante sin perder el detalle del cuadro de estado.
+            if (tone != Tone.INFO) showBanner(text, tone)
             browser?.note(text, tone == Tone.ERROR)
         }
     }
 
+    private fun showBanner(text: String, tone: Tone) {
+        banner.removeCallbacks(bannerHide)
+        banner.visibility = View.VISIBLE
+        tvBanner.text = text
+        val bg: Int
+        val tint: Int
+        when (tone) {
+            Tone.OK -> { bg = R.drawable.bg_banner_ok; tint = R.color.ok }
+            Tone.ERROR -> { bg = R.drawable.bg_banner_error; tint = R.color.err }
+            else -> { bg = R.drawable.bg_banner_info; tint = R.color.accent }
+        }
+        banner.setBackgroundResource(bg)
+        ivBanner.setColorFilter(getColor(tint))
+        if (tone == Tone.OK) banner.postDelayed(bannerHide, 5000)
+    }
+
+    private fun hideBanner() {
+        banner.removeCallbacks(bannerHide)
+        banner.visibility = View.GONE
+    }
+
+    /** Aviso informativo visible sobre cualquier pantalla (incluida Configuración). */
+    private fun showInfoBanner(text: String) {
+        runOnUiThread {
+            showBanner(text, Tone.INFO)
+            banner.postDelayed(bannerHide, 5000)
+        }
+    }
+
+    /** Aviso persistente del modo real de la transferencia (Relay o directo). */
+    private fun showMode(pkg: Pkg) {
+        val relay = pkg.mode != TransferMode.DIRECT
+        tvMode.visibility = View.VISIBLE
+        tvMode.setBackgroundResource(if (relay) R.drawable.bg_mode_relay else R.drawable.bg_mode_direct)
+        ivMode.setColorFilter(getColor(if (relay) R.color.mode_relay else R.color.mode_direct))
+        tvModeText.text = PkgNet.modeNotice(pkg.mode)
+    }
+
+    private fun hideMode() {
+        tvMode.visibility = View.GONE
+    }
+
+    /** Comprueba una vez al dia si hay una version nueva; no interrumpe al usuario. */
+    private fun checkUpdatesSilently() {
+        val p = getSharedPreferences("updates", MODE_PRIVATE)
+        val last = p.getLong("lastCheck", 0L)
+        if (System.currentTimeMillis() - last < 24 * 60 * 60 * 1000L) return
+        Thread {
+            val info = UpdateChecker.fetch() ?: return@Thread
+            p.edit()
+                .putLong("lastCheck", System.currentTimeMillis())
+                .putString("latestVersion", info.version)
+                .apply()
+            val current = try {
+                packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+            } catch (e: Exception) {
+                ""
+            }
+            if (UpdateChecker.isNewer(info.version, current)) {
+                runOnUiThread {
+                    if (!isFinishing) settingsBadge.visibility = View.VISIBLE
+                }
+            }
+        }.start()
+    }
+
     private fun updateProgress(pct: Int) {
         runOnUiThread {
-            progress.visibility = View.VISIBLE
+            progressBlock.visibility = View.VISIBLE
             progress.progress = pct
+            tvPercent.text = "$pct %"
             browser?.showProgress(pct)
         }
+    }
+
+    /** MB transferidos y velocidad estimada, con los datos que ya informa el payload. */
+    private fun updateProgressDetail(done: Long, total: Long) {
+        runOnUiThread {
+            val mb = 1048576L
+            val now = System.currentTimeMillis()
+            var speed = 0L
+            if (lastStatsAt > 0 && now > lastStatsAt && done >= lastStatsDone) {
+                speed = (done - lastStatsDone) * 1000 / (now - lastStatsAt)
+            }
+            lastStatsDone = done
+            lastStatsAt = now
+            val totalText = if (total > 0) "${total / mb} MB" else "— MB"
+            tvProgressDetail.text = if (speed > 0) {
+                "${done / mb} MB / $totalText · ${speed / mb} MB/s"
+            } else {
+                "${done / mb} MB / $totalText"
+            }
+        }
+    }
+
+    private fun resetProgressUi() {
+        progressBlock.visibility = View.GONE
+        progress.progress = 0
+        tvPercent.text = "0 %"
+        tvProgressDetail.text = "— MB / — MB"
+        lastStatsAt = 0L
+        lastStatsDone = 0L
     }
 
     private fun paste() {
@@ -426,14 +590,27 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     private fun applyInsets(source: View, target: View) {
         source.setOnApplyWindowInsetsListener { _, insets ->
+            val left: Int
+            val top: Int
+            val right: Int
+            val bottom: Int
             if (Build.VERSION.SDK_INT >= 30) {
                 val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                target.setPadding(i.left, i.top, i.right, i.bottom)
+                left = i.left
+                top = i.top
+                right = i.right
+                bottom = i.bottom
             } else {
-                target.setPadding(
-                    insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom
-                )
+                left = insets.systemWindowInsetLeft
+                top = insets.systemWindowInsetTop
+                right = insets.systemWindowInsetRight
+                bottom = insets.systemWindowInsetBottom
+            }
+            target.setPadding(left, top, right, bottom)
+            findViewById<View>(R.id.screenSettings)?.setPadding(left, top, right, bottom)
+            (banner.layoutParams as? ViewGroup.MarginLayoutParams)?.let { params ->
+                params.bottomMargin = bottom + (16 * resources.displayMetrics.density).toInt()
+                banner.layoutParams = params
             }
             insets
         }
@@ -501,9 +678,9 @@ class MainActivity : Activity() {
         ConnState.clear()
         ConnState.persist(this)
         sending = false
-        progress.visibility = View.GONE
-        progress.progress = 0
+        resetProgressUi()
         browser?.showProgress(null)
+        hideMode()
         render()
         say("Desconectado. Escribe la IP de otra consola y toca Conectar, o vuelve a conectar esta.")
     }
@@ -534,7 +711,8 @@ class MainActivity : Activity() {
             autoSend = false
             resolved = null
             refreshSend()
-            progress.visibility = View.GONE
+            hideMode()
+            resetProgressUi()
             say("MoCha solo entrega el archivo cuando vienes desde SuperPSX. Entra por la ficha del juego en el navegador.", Tone.ERROR)
             offerSuperpsx()
             return
@@ -544,8 +722,9 @@ class MainActivity : Activity() {
         val gen = resolveGen
         resolving = true
         resolved = null
+        hideMode()
         refreshSend()
-        progress.visibility = View.GONE
+        resetProgressUi()
         say("Preparando el enlace…")
         Thread {
             try {
@@ -554,6 +733,7 @@ class MainActivity : Activity() {
                     if (discardIfStale(gen)) return@runOnUiThread
                     resolving = false
                     resolved = pkg
+                    showMode(pkg)
                     refreshSend()
                     val mb = pkg.size / 1048576
                     if (autoSend && conn == Conn.ON) {
@@ -563,6 +743,7 @@ class MainActivity : Activity() {
                         autoSend = false
                         say(
                             "Enlace listo: ${pkg.id} ($mb MB)\n" +
+                                PkgNet.modeNotice(pkg.mode) + "\n" +
                                 (if (conn == Conn.ON) "Toca Enviar a PS4." else "Conecta con la PS4 y toca Enviar a PS4."),
                             Tone.OK
                         )
@@ -660,8 +841,7 @@ class MainActivity : Activity() {
             }
         }
         setSending(true)
-        progress.visibility = View.GONE
-        progress.progress = 0
+        resetProgressUi()
         run += 1
         val mine = run
 
@@ -694,6 +874,9 @@ class MainActivity : Activity() {
                 // presignado) responde bien al sondeo pero BGFT lo rechaza con 0x80990033.
                 // Ese enlace solo puede ir por el relay, que si sirve un path .pkg.
                 val direct = probe && PkgNet.directPathAllowed(pkg.url)
+                // El modo avisado al usuario es el que de verdad se va a usar.
+                pkg.mode = PkgNet.modeFor(pkg.url, probe)
+                runOnUiThread { if (!isFinishing) showMode(pkg) }
                 if (probe && !direct) {
                     say(
                         "La consola exige que la URL termine en .pkg: este enlace se enviará por el puente.",
@@ -731,7 +914,7 @@ class MainActivity : Activity() {
                 val message = if (direct) {
                     "${pkg.id}\nLa PS4 aceptó la descarga autónoma. Puedes cerrar la app: la consola sigue sola."
                 } else {
-                    "${pkg.id}\nLa PS4 aceptó la descarga. Este enlace requiere el puente: mantén la app abierta hasta que termine."
+                    "${pkg.id}\nLa PS4 aceptó la descarga. Modo Relay: mantén este dispositivo y la consola en la misma red hasta que termine."
                 }
                 say(message, Tone.OK)
                 runOnUiThread { setSending(false) }
@@ -880,9 +1063,11 @@ class MainActivity : Activity() {
                 val pct = (100L * done / total).toInt()
                 say("${pkg.id}\nDescargando: $pct %")
                 updateProgress(pct)
+                updateProgressDetail(done, total)
             }
             if (total > 0 && done >= total) {
                 updateProgress(100)
+                updateProgressDetail(done, total)
                 say("Descarga completa. Confirma la instalación en la PS4.", Tone.OK)
                 completed = true
                 break
@@ -1271,20 +1456,22 @@ class MainActivity : Activity() {
             etUrl.setText(pkg.origin)
             etUrl.setSelection(etUrl.text.length)
             suppressResolve = false
+            showMode(pkg)
             refreshSend()
             browser?.close()
             browser = null
             val mb = pkg.size / 1048576
+            val mode = PkgNet.modeNotice(pkg.mode)
             when {
                 conn == Conn.ON && !sending -> {
-                    say("PKG detectado: ${pkg.id} ($mb MB). Enviando al puente…", Tone.OK)
+                    say("PKG detectado: ${pkg.id} ($mb MB). $mode Enviando a la PS4…", Tone.OK)
                     send()
                 }
                 sending -> say(
-                    "PKG listo: ${pkg.id} ($mb MB). Espera a que termine la transferencia actual y toca Enviar a PS4.",
+                    "PKG listo: ${pkg.id} ($mb MB). $mode Espera a que termine la transferencia actual y toca Enviar a PS4.",
                     Tone.OK
                 )
-                else -> say("PKG listo: ${pkg.id} ($mb MB). Conecta con la PS4 y toca Enviar a PS4.", Tone.OK)
+                else -> say("PKG listo: ${pkg.id} ($mb MB). $mode Conecta con la PS4 y toca Enviar a PS4.", Tone.OK)
             }
         }
     }
@@ -1310,6 +1497,10 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (settings?.isOpen == true) {
+            settings?.close()
+            return
+        }
         if (browser?.handleBack() == true) return
         val w = web
         if (w != null) {
@@ -1335,6 +1526,7 @@ class MainActivity : Activity() {
         relay?.close()
         relay = null
         browser?.destroy()
+        settings?.destroy()
         browser = null
         web?.let {
             it.stopLoading()

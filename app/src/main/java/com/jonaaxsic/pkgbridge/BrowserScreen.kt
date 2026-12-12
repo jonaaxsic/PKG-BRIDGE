@@ -857,7 +857,7 @@ class BrowserScreen(
                 validating = false
                 if (closed) return@runOnUiThread
                 outcome.onSuccess { pkg ->
-                    note("PKG detectado: ${pkg.id}", false)
+                    note("PKG detectado: ${pkg.id} (modo ${if (pkg.mode == TransferMode.DIRECT) "directo" else "Relay"})", false)
                     showPkgDialog(pkg)
                 }.onFailure { e ->
                     if (download.chain || download.fromActive) {
@@ -884,11 +884,14 @@ class BrowserScreen(
         currentDialog = showAppDialog(
             context = activity,
             title = "PKG listo para la PS4",
-            messageLines = listOf("PKG listo: ${pkg.id} (${mb} MB)"),
+            messageLines = listOf(
+                "PKG listo: ${pkg.id} (${mb} MB)",
+                PkgNet.modeNotice(pkg.mode)
+            ),
             positiveLabel = "Enviar a PS4",
             negativeLabel = "Seguir navegando",
             onPositive = {
-                note("PKG listo: ${pkg.id}", false)
+                note("PKG listo: ${pkg.id} (modo ${if (pkg.mode == TransferMode.DIRECT) "directo" else "Relay"})", false)
                 onPkg(pkg)
             },
             onNegative = { processNext() },

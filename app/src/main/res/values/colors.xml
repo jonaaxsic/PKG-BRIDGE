@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="bg_dark">#061236</color>
+    <color name="bg_deep">#03060F</color>
+    <color name="bg_mid">#08183C</color>
+    <color name="surface">#0C1A36</color>
+    <color name="surface_high">#12244A</color>
+    <color name="stroke">#2A4A85</color>
+    <color name="accent_2">#8B5CF6</color>
+    <color name="mode_relay">#7FB2FF</color>
+    <color name="mode_direct">#3DDC84</color>
     <color name="text_primary">#FFFFFF</color>
     <color name="text_secondary">#B8C6F2</color>
     <color name="text_hint">#7F8DBF</color>

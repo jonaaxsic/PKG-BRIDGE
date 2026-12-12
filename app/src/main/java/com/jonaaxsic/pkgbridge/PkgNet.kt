@@ -13,8 +13,10 @@ import java.nio.ByteBuffer
  * Referer de la pagina que entrego la descarga. Una regresion aqui rompe el envio a la PS4,
  * por eso `PkgNetTest` la fija con un servidor HTTP local.
  */
-object PkgNet {
+/** Modo real de la transferencia: directo a la PS4 o a traves del puente del telefono. */
+enum class TransferMode { DIRECT, RELAY }
 
+object PkgNet {
     /** Convierte un enlace de vista de Google Drive en enlace de descarga directa. */
     fun directDrive(link: String): String {
         if (link.contains("drive.google.com") || link.contains("drive.usercontent.google.com")) {
@@ -53,6 +55,19 @@ object PkgNet {
     fun directPathAllowed(link: String): Boolean {
         val path = link.substringBefore('#').substringBefore('?')
         return path.endsWith(".pkg", ignoreCase = true)
+    }
+
+    /**
+     * Modo que vera el usuario. Se deriva de la misma condicion que usa el envio real:
+     * el sondeo sin Referer/cookies (lo que tendra la PS4) y la extension del path.
+     */
+    fun modeFor(link: String, directProbe: Boolean): TransferMode =
+        if (directProbe && directPathAllowed(link)) TransferMode.DIRECT else TransferMode.RELAY
+
+    fun modeNotice(mode: TransferMode): String = if (mode == TransferMode.DIRECT) {
+        "Modo directo: la PS4 descarga sola; podés cerrar la app."
+    } else {
+        "Modo Relay: mantené este dispositivo y la consola en la misma red hasta que termine."
     }
 
     /**
@@ -203,7 +218,11 @@ object PkgNet {
             }
             val id = String(head, 64, 36, Charsets.US_ASCII).trimEnd('\u0000')
             val patch = (bb.getInt(120) and 0x60100000) != 0
-            return Pkg(c.url.toString(), link, id, size, pkgType, patch, ref, agent)
+            // El sondeo se hace sin Referer ni cookies, igual que la PS4. En sitios con
+            // anti-hotlink (AkiraBox) da 403 y el aviso debe decir Relay, que es el modo real.
+            val finalUrl = c.url.toString()
+            val direct = probeDirect(finalUrl, agent)
+            return Pkg(finalUrl, link, id, size, pkgType, patch, ref, agent, modeFor(finalUrl, direct))
         } finally {
             c.disconnect()
         }

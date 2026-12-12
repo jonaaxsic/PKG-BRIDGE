@@ -22,18 +22,23 @@ El archivo PKG **no se guarda en el teléfono**. El teléfono solo transmite la 
 
 
 
-## Navegador
+## Home y Configuración
 
-El navegador el menú incluye **Página de inicio…** para elegir  (predeterminada), Google, una URL
-personalizada, la página actual o  La de preferencia de cada uno, se guarda y se aplica a las
-pestañas nuevas. La navegación no está limitada  cualquier sitio HTTP(S) funciona y la
-captura de PKG se valida igual en todas las páginas.
+El home reúne en una sola pantalla la conexión con la PS4, el envío de PKG y los accesos al
+navegador y a la cola de transferencias. La tuerca de **Configuración** (arriba a la derecha)
+permite elegir la **página de inicio** del navegador y **comprobar actualizaciones**: descarga e
+instala la última release publicada o la abre en el navegador si la descarga directa no está
+disponible.
+
+Antes de enviar, la app avisa el **modo de transferencia**. En modo directo la PS4 descarga sola;
+en modo Relay hay que mantener el teléfono y la consola en la misma red hasta que termine.
 
 ## Compatibilidad
 
 - Compatible con consolas PS4 que tengan **GoldHEN activo** y el **Payload Server activo**.
 - Compatible con dispositivos Android **8.0 o superior**.
 - Requiere que el teléfono y la PS4 estén en la misma red para conectar y enviar la tarea. Después de un envío directo, el teléfono ya no es necesario.
+- Si el enlace exige sesión/Referer (anti-hotlink) o su URL no termina en `.pkg`, la app usa el Relay automáticamente y lo avisa antes de transferir.
 - Permite gestionar archivos PKG base, actualizaciones y DLC mediante una cola secuencial.
 
 ## Configuración de conexión
@@ -68,6 +73,7 @@ Desplaza las capturas horizontalmente para ver el funcionamiento de la aplicaci�
 
 ## Versiones
 
-- Cada push a `main` compila y ejecuta los tests, pero **no publica una release**.
+- Cada push a `main` compila, ejecuta los tests y deja un artifact firmado con la misma clave que las releases, para poder instalarlo encima de la versión publicada.
 - Una versión nueva se publica solo al lanzar manualmente el workflow **Build and Release APK** (Actions → Run workflow) e indicar el número, por ejemplo `1.1` o `1.0.1`.
 - Los cambios entre releases se acumulan en la misma versión hasta que se decida publicar la siguiente. El `versionCode` se incrementa solo en cada release.
+- El workflow verifica que el APK conserve el certificado de la app antes de subirlo.
