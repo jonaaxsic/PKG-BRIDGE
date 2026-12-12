@@ -36,7 +36,7 @@ android {
         applicationId = "com.jonaaxsic.pkgbridge"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
+        versionCode = 14
         versionName = "1.0.1"
     }
 
