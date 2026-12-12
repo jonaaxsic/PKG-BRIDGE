@@ -1,4 +1,4 @@
-package com.example.ps4pkgmanager
+package com.jonaaxsic.pkgbridge
 
 import org.junit.After
 import org.junit.Assert.assertEquals

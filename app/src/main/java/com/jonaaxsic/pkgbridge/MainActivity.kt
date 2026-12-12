@@ -1,19 +1,22 @@
-package com.example.ps4pkgmanager
+package com.jonaaxsic.pkgbridge
 
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Message
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -38,6 +41,8 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import java.nio.ByteBuffer
+import java.util.concurrent.Semaphore
+import kotlin.math.abs
 
 class Pkg(
     val url: String,      // enlace ya resuelto (tras redirecciones)
@@ -91,6 +96,7 @@ class MainActivity : Activity() {
     private lateinit var tvStatus: TextView
     private lateinit var btnBrowser: View
     private lateinit var tvVersion: TextView
+    private lateinit var prefs: BrowserPreferences
 
     // Estado
     @Volatile private var run = 0          // identifica el envío vigente
@@ -160,6 +166,49 @@ class MainActivity : Activity() {
         btnBrowser = findViewById(R.id.btnBrowser)
         tvVersion = findViewById(R.id.tvVersion)
         tvVersion.text = "PKG BRIDGE V" + (packageManager.getPackageInfo(packageName, 0).versionName ?: "")
+        prefs = BrowserPreferences(this)
+
+        // Campo URL: el teclado no debe taparlo y el texto completo debe poder seleccionarse
+        // para borrarlo de una vez (URL de copiar y pegar). El toque simple coloca el cursor;
+        // el doble toque selecciona todo.
+        etUrl.setSelectAllOnFocus(true)
+        // Doble toque = seleccionar toda la URL para borrarla de una vez. Se detecta en
+        // ACTION_UP y se consume solo ese evento: el primer toque y el resto de la edicion
+        // normal (colocar cursor, seleccionar una palabra) siguen funcionando.
+        val doubleTapTimeout = ViewConfiguration.getDoubleTapTimeout()
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var lastUpAt = 0L
+        var lastUpX = 0f
+        var lastUpY = 0f
+        etUrl.setOnTouchListener { v, event ->
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                val isDoubleTap = event.eventTime - lastUpAt <= doubleTapTimeout &&
+                    abs(event.x - lastUpX) <= slop &&
+                    abs(event.y - lastUpY) <= slop
+                if (isDoubleTap) {
+                    lastUpAt = 0L
+                    etUrl.selectAll()
+                    v.performClick()
+                    return@setOnTouchListener true
+                }
+                lastUpAt = event.eventTime
+                lastUpX = event.x
+                lastUpY = event.y
+            }
+            false
+        }
+        etUrl.setOnFocusChangeListener { _, focused ->
+            if (focused) {
+                // adjustResize achica la ventana; este desplazamiento deja el campo visible
+                // arriba del teclado cuando termina de abrirse.
+                etUrl.postDelayed({
+                    etUrl.requestRectangleOnScreen(
+                        Rect(0, 0, etUrl.width, etUrl.height),
+                        true
+                    )
+                }, 250)
+            }
+        }
 
         applyInsets(root, scroll)
 
@@ -177,6 +226,7 @@ class MainActivity : Activity() {
         btnQueueAdd.setOnClickListener { enqueueCurrent() }
         btnQueueClear.setOnClickListener {
             ConnState.queue.clear()
+            ConnState.persist(this)
             renderQueue()
             say("Cola vaciada.")
         }
@@ -186,25 +236,22 @@ class MainActivity : Activity() {
             override fun onTextChanged(t: CharSequence?, start: Int, before: Int, count: Int) {
                 // Enlaces ya validados (capturados por el navegador) no se vuelven a preparar.
                 if (suppressResolve) return
-                // Cualquier cambio invalida el enlace ya preparado
+                // Cualquier cambio invalida el enlace ya preparado, pero NO lanza una
+                // preparacion automatica: mientras el usuario pega o borra, resolver una URL
+                // a medias abria el navegador y hacia imposible limpiar el campo.
+                etUrl.removeCallbacks(resolveRunnable)
                 resolveGen += 1
                 resolved = null
                 resolving = false
                 autoSend = false
-                etUrl.removeCallbacks(resolveRunnable)
                 refreshSend()
-                // Se prepara solo si el texto es un enlace, sin mirar count/before: importa que la
-                // URL este completa, no como llego. Cualquier cambio reprograma con debounce de
-                // 600 ms, asi teclear o pegar sobre texto viejo siempre termina preparando.
                 val text = t?.toString()?.trim().orEmpty()
                 if (text.isEmpty()) {
-                    // Campo limpio: no preparar nada ni abrir el navegador con una URL cortada.
                     progress.visibility = View.GONE
                     say("Campo limpio. Pega la URL del PKG o entra por el navegador.")
                 } else if (text.startsWith("http") && text.length >= 10) {
-                    say("Preparando el enlace…")
-                    etUrl.postDelayed(resolveRunnable, 600)
-                } else if (text.isNotEmpty()) {
+                    say("URL lista. Toca Listo en el teclado, Pegar o Enviar a PS4.")
+                } else {
                     say("Pega el enlace del PKG.")
                 }
             }
@@ -267,8 +314,10 @@ class MainActivity : Activity() {
     }
 
     private fun refreshSend() {
+        val text = etUrl.text.toString().trim()
+        val hasUrl = text.startsWith("http") && text.length >= 10
         val on = conn == Conn.ON && !sending && !resolving &&
-            (resolved != null || ConnState.queue.isNotEmpty())
+            (resolved != null || ConnState.queue.isNotEmpty() || hasUrl)
         btnSend.isEnabled = on
         btnSend.alpha = if (on) 1f else 0.6f
     }
@@ -309,25 +358,25 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Termina el elemento actual de la cola y pasa automáticamente al siguiente:
-     * se retira el primero de la cola (el que ya se envió), el campo pasa a la siguiente
-     * URL pendiente, se prepara sola (debounce del watcher); autoSend hace que se
-     * envíe automáticamente al terminar la preparación.
+     * Termina el elemento actual de la cola y pasa automáticamente al siguiente: se retira de
+     * la cola la URL que de verdad se envió (no lo que haya quedado escrito en el campo), se
+     * prepara el siguiente enlace y se envía solo al terminar la preparación.
      */
-    private fun advanceQueue() {
+    private fun advanceQueue(sentOrigin: String? = null) {
         runOnUiThread {
-            val current = etUrl.text.toString().trim()
-            if (current.isNotEmpty() && ConnState.queue.contains(current)) {
-                ConnState.queue.remove(current)
+            if (sentOrigin != null) {
+                ConnState.queue.remove(sentOrigin)
             }
             ConnState.persist(this)
             renderQueue()
-            val next = ConnState.queue.firstOrNull()
-            if (next == null) return@runOnUiThread
+            val next = ConnState.queue.firstOrNull() ?: return@runOnUiThread
+            suppressResolve = true
             etUrl.setText(next)
             etUrl.setSelection(next.length)
+            suppressResolve = false
             autoSend = true
             say("Siguiente PKG de la cola: preparando el enlace…", Tone.OK)
+            resolve(linkOverride = next)
         }
     }
 
@@ -418,6 +467,7 @@ class MainActivity : Activity() {
                     if (gen == connGen) {
                         host = target
                         conn = Conn.ON
+                        ConnState.persist(this)
                         KeepAliveService.start(this)
                         render()
                         if (resolved != null) say("Conectado. El enlace está listo: toca Enviar a PS4.", Tone.OK)
@@ -461,20 +511,16 @@ class MainActivity : Activity() {
     // ───────────────────────── Envío (siempre en modo puente) ─────────────────────────
 
     /**
-     * Devuelve true si el resultado de `resolve()` quedó obsoerto (otro cambio de texto o una
-     * preparación más reciente tomó el control). En ese caso deja el estado coherente: sin esto
-     * el botón se quedaba deshabilitado y el mensaje en "Preparando el enlace…" para siempre.
+     * Devuelve true si el resultado de `resolve()` quedó obsoleto (otro cambio de texto o una
+     * preparación más reciente tomó el control). No toca el estado de la preparación vigente:
+     * la generación nueva ya se encarga de su propio `resolving` y `autoSend`.
      */
-    private fun discardIfStale(gen: Int): Boolean {
-        if (gen == resolveGen) return false
-        resolving = false
-        autoSend = false
-        refreshSend()
-        return true
-    }
+    private fun discardIfStale(gen: Int): Boolean = gen != resolveGen
 
     /** Paso 1: resuelve el enlace (verificación, anuncios, redirecciones) y comprueba que sea un PKG. */
     private fun resolve(fromBrowser: Boolean = false, linkOverride: String? = null) {
+        // Una preparación explícita cancela cualquier resolución automática pendiente.
+        etUrl.removeCallbacks(resolveRunnable)
         val link = linkOverride ?: directDrive(etUrl.text.toString().trim())
         if (!link.startsWith("http")) {
             autoSend = false
@@ -572,35 +618,46 @@ class MainActivity : Activity() {
         }
         val pkg = resolved
         if (pkg == null) {
-            // Cola pendiente y sin enlace en el campo: empieza por el primero de la cola
-            if (ConnState.queue.isNotEmpty() && etUrl.text.toString().trim().isEmpty()) {
-                val link = ConnState.queue.removeAt(0)
-                ConnState.persist(this)
-                renderQueue()
+            // Con la cola pendiente y el campo vacío se empieza por el primero, sin sacarlo
+            // de la cola: si la preparación falla, el elemento no se pierde.
+            val fieldText = etUrl.text.toString().trim()
+            if (ConnState.queue.isNotEmpty() && !fieldText.startsWith("http")) {
+                val link = ConnState.queue.first()
+                suppressResolve = true
+                etUrl.setText(link)
+                etUrl.setSelection(link.length)
+                suppressResolve = false
                 autoSend = true
+                say("Preparando el primer PKG de la cola…")
                 resolve(linkOverride = link)
                 return
             }
             // Aún no está preparado: se prepara y se envía solo al terminar
-            if (!resolving) {
-                autoSend = true
-                resolve()
-            } else {
-                autoSend = true
-                say("Preparando el enlace… se enviará en cuanto esté listo.")
-            }
+            autoSend = true
+            if (!resolving) resolve() else say("Preparando el enlace… se enviará en cuanto esté listo.")
             return
         }
         val target = host
         val taskKey = ConnState.taskKey(target, pkg.id, pkg.size)
-        // Solo bloquea aqui el envio que aun no termino de registrarse. Un ACCEPTED guardado se
-        // confirma contra la PS4 mas abajo: si la consola ya no la conoce, se puede reenviar.
         val existing = ConnState.task(taskKey)
-        if (existing != null && existing.status == "SUBMITTING" &&
-            System.currentTimeMillis() - existing.updatedAt < 120_000
-        ) {
-            say("${pkg.id}\nLa PS4 ya tiene esta descarga en curso. No se envía de nuevo.", Tone.INFO)
-            return
+        if (existing != null) {
+            if (existing.status == TaskStatus.SUBMITTING && TaskStatus.isRecent(existing.updatedAt)) {
+                say("${pkg.id}\nLa PS4 ya tiene esta descarga en curso. No se envía de nuevo.", Tone.INFO)
+                return
+            }
+            if (existing.status == TaskStatus.UNKNOWN && TaskStatus.isRecent(existing.updatedAt, 300_000L)) {
+                say(
+                    "${pkg.id}\nNo se pudo confirmar si la PS4 recibió esta descarga. " +
+                        "Revisa la consola antes de reintentar.",
+                    Tone.INFO
+                )
+                return
+            }
+            if (existing.status == TaskStatus.COMPLETED && TaskStatus.isRecent(existing.updatedAt, 600_000L)) {
+                say("${pkg.id}\nLa descarga ya había terminado en la PS4. No se envía de nuevo.", Tone.OK)
+                advanceQueue(pkg.origin)
+                return
+            }
         }
         setSending(true)
         progress.visibility = View.GONE
@@ -609,26 +666,30 @@ class MainActivity : Activity() {
         val mine = run
 
         Thread {
+            var posted = false
             try {
                 say("Conectando con la PS4…")
                 Console.loadPayload(this, target)
+                if (mine != run) return@Thread
                 val check = checkTask(taskKey, target)
                 if (check.state == TaskState.DONE) {
                     say("${pkg.id}\nLa descarga ya había terminado en la PS4.", Tone.OK)
                     runOnUiThread { setSending(false) }
-                    advanceQueue()
+                    advanceQueue(pkg.origin)
                     return@Thread
                 }
                 if (check.state == TaskState.ACTIVE) {
                     say("${pkg.id}\nLa PS4 ya tiene esta descarga en curso. Reanudando el progreso…", Tone.INFO)
                     runOnUiThread { setSending(false) }
                     if (check.taskId > 0) {
-                        watch(target, check.taskId, pkg.id, mine, taskKey, check.direct)
+                        watch(target, check.taskId, pkg, mine, taskKey, check.direct)
                     }
                     return@Thread
                 }
+                if (mine != run) return@Thread
                 say("Comprobando si el enlace puede descargarse solo…")
                 val direct = PkgNet.probeDirect(pkg.url, pkg.ua ?: ua)
+                if (mine != run) return@Thread
                 val urlToSend = if (direct) {
                     relay?.close()
                     relay = null
@@ -638,16 +699,24 @@ class MainActivity : Activity() {
                 } else {
                     startRelay(pkg, target)
                 }
-                ConnState.markTask(taskKey, "SUBMITTING", direct = direct)
+                // Persistir SUBMITTING antes del POST: si Android mata el proceso durante el
+                // envío, al reabrir no se reenvía a ciegas una tarea que pudo aceptarse.
+                ConnState.markTask(taskKey, TaskStatus.SUBMITTING, direct = direct)
                 ConnState.persist(this)
+                if (mine != run) {
+                    ConnState.markTask(taskKey, TaskStatus.CANCELLED, direct = direct)
+                    ConnState.persist(this)
+                    return@Thread
+                }
                 val body = JSONObject()
                     .put("url", urlToSend)
                     .put("content_id", pkg.id)
                     .put("size", pkg.size.toString())
                     .put("package_type", pkg.type)
                     .put("patch", if (pkg.patch) "1" else "0")
+                posted = true
                 val taskId = post(target, "install", body).getInt("task_id")
-                ConnState.markTask(taskKey, "ACCEPTED", taskId, direct)
+                ConnState.markTask(taskKey, TaskStatus.ACCEPTED, taskId, direct)
                 ConnState.persist(this)
                 val message = if (direct) {
                     "${pkg.id}\nLa PS4 aceptó la descarga autónoma. Puedes cerrar la app: la consola sigue sola."
@@ -656,19 +725,45 @@ class MainActivity : Activity() {
                 }
                 say(message, Tone.OK)
                 runOnUiThread { setSending(false) }
-                watch(target, taskId, pkg.id, mine, taskKey, direct)
+                if (mine == run) watch(target, taskId, pkg, mine, taskKey, direct)
             } catch (e: Exception) {
-                if (isAlreadyQueued(e)) {
-                    ConnState.markTask(taskKey, "ACCEPTED")
-                    ConnState.persist(this)
-                    say("${pkg.id}\nLa PS4 ya tiene esta descarga en cola. No hace falta enviarla otra vez.", Tone.OK)
-                } else if (mine == run) {
-                    ConnState.markTask(taskKey, "FAILED")
-                    ConnState.persist(this)
-                    say(
-                        "${e.javaClass.simpleName}: ${e.message}\nRevisa las notificaciones de la PS4 antes de reintentar.",
-                        Tone.ERROR
-                    )
+                val disconnected = mine != run
+                val rejected = e is IllegalStateException && e.message?.contains("rechazó") == true
+                when {
+                    isAlreadyQueued(e) -> {
+                        ConnState.markTask(taskKey, TaskStatus.ACCEPTED)
+                        ConnState.persist(this)
+                        say("${pkg.id}\nLa PS4 ya tiene esta descarga en cola. No hace falta enviarla otra vez.", Tone.OK)
+                    }
+                    rejected -> {
+                        ConnState.markTask(taskKey, TaskStatus.FAILED)
+                        ConnState.persist(this)
+                        say(
+                            "${e.javaClass.simpleName}: ${e.message}\n" +
+                                "Revisa las notificaciones de la PS4 antes de reintentar.",
+                            Tone.ERROR
+                        )
+                    }
+                    posted || disconnected -> {
+                        // La petición pudo llegar a la PS4 y no hay confirmación: ni FAILED ni
+                        // reenvío inmediato.
+                        ConnState.markTask(taskKey, TaskStatus.UNKNOWN)
+                        ConnState.persist(this)
+                        say(
+                            "${pkg.id}\nNo se pudo confirmar la respuesta de la PS4. " +
+                                "Revisa la consola antes de reintentar.",
+                            Tone.ERROR
+                        )
+                    }
+                    else -> {
+                        ConnState.markTask(taskKey, TaskStatus.FAILED)
+                        ConnState.persist(this)
+                        say(
+                            "${e.javaClass.simpleName}: ${e.message}\n" +
+                                "Revisa las notificaciones de la PS4 antes de reintentar.",
+                            Tone.ERROR
+                        )
+                    }
                 }
             } finally {
                 runOnUiThread { if (mine == run) setSending(false) }
@@ -726,34 +821,47 @@ class MainActivity : Activity() {
     /**
      * Consulta el avance cada 3 s hasta que la PS4 termina de descargar.
      *
-     * En modo directo el telefono puede salir de la red: la PS4 sigue bajando sola y el unico
-     * efecto es que ya no podemos leer el progreso. Eso no es un fallo, asi que se avisa y se
-     * deja la tarea como ACCEPTED. En modo puente, perder la red si es un fallo real.
+     * Un fallo de red solo oculta el progreso: la tarea sigue ACCEPTED y nunca se convierte
+     * en FAILED por no poder leerla. El único fallo real es el error que informa la propia PS4.
      */
-    private fun watch(ip: String, taskId: Int, id: String, mine: Int, key: String, direct: Boolean) {
+    private fun watch(ip: String, taskId: Int, pkg: Pkg, mine: Int, key: String, direct: Boolean) {
         var completed = false
+        var sawProgress = false
         while (mine == run && !isDestroyed) {
             Thread.sleep(3000)
             val p = try {
                 post(ip, "get_task_progress", JSONObject().put("task_id", taskId))
-            } catch (e: IOException) {
+            } catch (e: Exception) {
                 if (direct) {
                     say(
-                        "$id\nLa PS4 sigue descargando sola. Vuelve a la misma red para ver el progreso.",
+                        "${pkg.id}\nLa PS4 sigue descargando sola. Vuelve a la misma red para ver el progreso.",
                         Tone.INFO
                     )
-                    return
+                } else {
+                    say(
+                        "${pkg.id}\nNo se pudo leer el progreso. La tarea sigue en la PS4; " +
+                            "revisa su pantalla de descargas.",
+                        Tone.ERROR
+                    )
                 }
-                throw e
+                return
             }
             if (p.optLong("error") != 0L) {
-                throw IllegalStateException("La PS4 informa el error ${p.optLong("error")}")
+                ConnState.markTask(key, TaskStatus.FAILED, taskId)
+                ConnState.persist(this)
+                say("La PS4 informa el error ${p.optLong("error")} en ${pkg.id}. Revisa la consola.", Tone.ERROR)
+                return
             }
             val total = p.optLong("length_total")
             val done = p.optLong("transferred_total")
+            if (!sawProgress && done > 0 && (total <= 0 || done < total)) {
+                sawProgress = true
+                ConnState.markTask(key, TaskStatus.DOWNLOADING, taskId)
+                ConnState.persist(this)
+            }
             if (total > 0 && mine == run) {
                 val pct = (100L * done / total).toInt()
-                say("$id\nDescargando: $pct %")
+                say("${pkg.id}\nDescargando: $pct %")
                 updateProgress(pct)
             }
             if (total > 0 && done >= total) {
@@ -764,9 +872,9 @@ class MainActivity : Activity() {
             }
         }
         if (completed) {
-            ConnState.markTask(key, "COMPLETED", taskId)
+            ConnState.markTask(key, TaskStatus.COMPLETED, taskId)
             ConnState.persist(this)
-            advanceQueue()
+            advanceQueue(pkg.origin)
         }
     }
 
@@ -777,21 +885,26 @@ class MainActivity : Activity() {
      */
     private fun checkTask(key: String, target: String): TaskCheck {
         val t = ConnState.task(key) ?: return TaskCheck(TaskState.NONE)
-        if (t.status != "ACCEPTED" || t.taskId <= 0) return TaskCheck(TaskState.NONE)
+        val known = t.status == TaskStatus.ACCEPTED || t.status == TaskStatus.DOWNLOADING
+        if (!known || t.taskId <= 0) return TaskCheck(TaskState.NONE)
         return try {
             val p = post(target, "get_task_progress", JSONObject().put("task_id", t.taskId))
             if (p.optLong("error") != 0L) {
-                ConnState.markTask(key, "FAILED", t.taskId)
+                ConnState.markTask(key, TaskStatus.FAILED, t.taskId)
                 ConnState.persist(this)
                 TaskCheck(TaskState.NONE)
             } else {
                 val total = p.optLong("length_total")
                 val done = p.optLong("transferred_total")
                 if (total > 0 && done >= total) {
-                    ConnState.markTask(key, "COMPLETED", t.taskId)
+                    ConnState.markTask(key, TaskStatus.COMPLETED, t.taskId)
                     ConnState.persist(this)
                     TaskCheck(TaskState.DONE, t.taskId, t.direct)
                 } else {
+                    if (t.status == TaskStatus.ACCEPTED && done > 0) {
+                        ConnState.markTask(key, TaskStatus.DOWNLOADING, t.taskId)
+                        ConnState.persist(this)
+                    }
                     TaskCheck(TaskState.ACTIVE, t.taskId, t.direct)
                 }
             }
@@ -811,24 +924,37 @@ class MainActivity : Activity() {
     /** Abre un servidor local y devuelve la URL con la que la PS4 descargará a través del celular. */
     private fun startRelay(pkg: Pkg, ps4: String): String {
         relay?.close()
-        val server = ServerSocket(0)
+        // Se enlaza solo a la interfaz que usa el telefono para llegar a la PS4: la consola
+        // debe entrar por esa misma ruta. El token aleatorio y la IP esperada cierran el acceso.
+        val local = Socket().use { s ->
+            s.connect(InetSocketAddress(ps4, 12800), 3000)
+            s.localAddress
+        }
+        val token = RelayGuard.newToken()
+        val server = ServerSocket(0, 4, local)
         relay = server
+        val slots = Semaphore(2)
         Thread {
             while (!server.isClosed) {
                 try {
                     val client = server.accept()
-                    Thread { serve(client, pkg) }.start()
+                    if (!slots.tryAcquire()) {
+                        client.close()
+                        continue
+                    }
+                    Thread {
+                        try {
+                            serve(client, pkg, ps4, token)
+                        } finally {
+                            slots.release()
+                        }
+                    }.start()
                 } catch (e: Exception) {
                     break
                 }
             }
         }.start()
-        // La dirección que ve la PS4 es la del interfaz que usa el celular para llegar a ella
-        val local = Socket().use { s ->
-            s.connect(InetSocketAddress(ps4, 12800), 3000)
-            s.localAddress.hostAddress
-        }
-        return "http://$local:${server.localPort}/game.pkg"
+        return "http://${local.hostAddress}:${server.localPort}${RelayGuard.pathFor(token)}"
     }
 
     private fun header(out: OutputStream, status: String, length: Long, extra: String = "") {
@@ -838,17 +964,27 @@ class MainActivity : Activity() {
     }
 
     /** Atiende una petición de la PS4 reenviando los bytes desde el enlace original, sin guardar nada. */
-    private fun serve(client: Socket, pkg: Pkg) {
+    private fun serve(client: Socket, pkg: Pkg, expectedIp: String, token: String) {
         var upstream: HttpURLConnection? = null
         try {
             client.use { s ->
+                s.soTimeout = 15_000
                 val reader = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
                 val first = reader.readLine() ?: return
                 var range: String? = null
-                while (true) {
-                    val line = reader.readLine()
-                    if (line.isNullOrEmpty()) break
-                    if (line.startsWith("Range:", ignoreCase = true)) range = line.substringAfter(':').trim()
+                var headers = 0
+                while (headers < 40) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                    headers += 1
+                    if (line.startsWith("Range:", ignoreCase = true)) {
+                        range = line.substringAfter(':').trim()
+                    }
+                }
+                // Solo la PS4 esperada y con el path exacto del token de esta transferencia.
+                if (!RelayGuard.accepts(first, client.inetAddress.hostAddress, expectedIp, token)) {
+                    header(s.getOutputStream(), "403 Forbidden", 0)
+                    return
                 }
                 val out = s.getOutputStream()
                 if (first.startsWith("HEAD")) {
@@ -950,12 +1086,16 @@ class MainActivity : Activity() {
         w.webChromeClient = object : WebChromeClient() {
             // "Se abre en pestaña nueva": los anuncios y, al final, la descarga llegan por aquí
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                // Sin un toque real es un anuncio: no se abre ninguna ventana.
+                if (!isUserGesture) return false
+                if (popups.size >= MAX_POPUPS) {
+                    popups.firstOrNull()?.let { dropPopup(it) }
+                }
                 val popup = newWeb()
                 popups.add(popup)
                 val transport = resultMsg.obj as WebView.WebViewTransport
                 transport.webView = popup
                 resultMsg.sendToTarget()
-                popup.postDelayed({ dropPopup(popup) }, 20000)
                 return true
             }
 
@@ -1072,11 +1212,12 @@ class MainActivity : Activity() {
     // ───────────────────────── Navegador SuperPSX / MoCha ─────────────────────────
 
     /**
-     * Abre la pantalla de navegador dedicada a la cadena SuperPSX -> dll -> MoCha.
-     * La forma principal (pegar un enlace) no cambia: esto es una entrada adicional.
+     * Abre la pantalla de navegador libre. La página de inicio es una preferencia del usuario;
+     * SuperPSX sigue siendo la predeterminada.
      */
-    private fun openBrowser(url: String = BrowserScreen.SUPERPSX_HOME) {
-        if (!isUsableUrl(url)) {
+    private fun openBrowser(url: String? = null) {
+        val target = url ?: prefs.homePage
+        if (!isUsableUrl(target)) {
             say("Enlace no válido. Pega la URL completa del PKG.", Tone.ERROR)
             return
         }
@@ -1085,18 +1226,20 @@ class MainActivity : Activity() {
             ?.hideSoftInputFromWindow(root.windowToken, 0)
         val current = browser
         if (current != null && current.isOpen) {
-            current.load(url)
+            current.load(target)
             return
         }
         val created = BrowserScreen(
             activity = this,
             ua = ua,
             mainRoot = root,
+            homeUrl = { prefs.homePage },
+            onHomeChange = { prefs.homePage = it },
             validate = { link, ref, agent -> inspect(link, ref, agent) },
             onPkg = { pkg -> acceptBrowserPkg(pkg) }
         )
         browser = created
-        created.open(url)
+        created.open(target)
     }
 
     /** Un PKG capturado en el navegador entra al mismo estado y al mismo envio de siempre. */
@@ -1141,7 +1284,7 @@ class MainActivity : Activity() {
             negativeLabel = "Cancelar",
             onPositive = {
                 mochaGuardShowing = false
-                openBrowser()
+                openBrowser(BrowserScreen.SUPERPSX_HOME)
             },
             onNegative = { mochaGuardShowing = false },
             onCancel = { mochaGuardShowing = false }
@@ -1176,6 +1319,16 @@ class MainActivity : Activity() {
         relay = null
         browser?.destroy()
         browser = null
+        web?.let {
+            it.stopLoading()
+            it.destroy()
+        }
+        web = null
+        popups.toList().forEach {
+            it.stopLoading()
+            it.destroy()
+        }
+        popups.clear()
         run += 1
         connGen += 1
         resolveGen += 1
@@ -1196,29 +1349,38 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (ConnState.restore(this)) {
-            if (etIp.text.toString().trim().isEmpty()) etIp.setText(host)
-            if (etUrl.text.toString().trim().isEmpty() && ConnState.url.isNotEmpty()) {
-                // Un PKG ya capturado (con su Referer) no debe volver a prepararse al restaurar.
-                suppressResolve = resolved != null
-                etUrl.setText(ConnState.url)
-                suppressResolve = false
-            }
+        val connected = ConnState.restore(this)
+        // `resolved` es una vista de ConnState.resolved: si se restauró un PKG preparado con su
+        // Referer/UA, el campo no debe volver a prepararlo ni perder la cadena de verificacion.
+        if (etIp.text.toString().trim().isEmpty() && ConnState.host.isNotEmpty()) {
+            etIp.setText(ConnState.host)
+        }
+        if (etUrl.text.toString().trim().isEmpty() && ConnState.url.isNotEmpty()) {
+            suppressResolve = resolved != null
+            etUrl.setText(ConnState.url)
+            suppressResolve = false
+        }
+        if (connected) {
             // El servicio verifica que 12800 siga vivo y recarga el payload si se cayó.
             KeepAliveService.start(this)
             render()
-            renderQueue()
             say("Conectado con $host.")
         }
+        // La cola se restaura también sin conexión: el usuario puede revisarla o vaciarla.
+        renderQueue()
     }
 
     private fun shared(intent: Intent) {
         val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
         val found = Regex("https?://\\S+").find(text) ?: return
         etUrl.setText(found.value)
+        etUrl.setSelection(etUrl.text.length)
+        // Sin debounce en el watcher, una URL compartida se prepara explícitamente.
+        resolve()
     }
 
     companion object {
         private const val DEFAULT_IP = "10.252.223.233"
+        private const val MAX_POPUPS = 3
     }
 }

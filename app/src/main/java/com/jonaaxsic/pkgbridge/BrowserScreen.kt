@@ -1,7 +1,9 @@
-package com.example.ps4pkgmanager
+package com.jonaaxsic.pkgbridge
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
@@ -32,7 +34,6 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import java.net.URLEncoder
 
 /**
  * Navegador de la cadena SuperPSX -> pagina dll -> MoCha.
@@ -47,6 +48,8 @@ class BrowserScreen(
     private val activity: Activity,
     private val ua: String,
     private val mainRoot: View,
+    private val homeUrl: () -> String,
+    private val onHomeChange: (String) -> Unit,
     private val validate: (url: String, referer: String?, agent: String) -> Pkg,
     private val onPkg: (Pkg) -> Unit
 ) {
@@ -61,6 +64,7 @@ class BrowserScreen(
     private var desktop = false
     private var closed = true
     private var screen: FrameLayout? = null
+    private var currentDialog: Dialog? = null
 
     private lateinit var tabCounter: TextView
     private lateinit var counterBox: FrameLayout
@@ -88,18 +92,17 @@ class BrowserScreen(
         }
         closed = false
         buildUi()
-        val tab = newTab()
+        val tab = newTab(withHome = false)
         refreshConn()
         note(
-            "Entra por la ficha del juego en SuperPSX y toca el boton de descarga. " +
-                "MoCha solo entrega el archivo dentro de esta cadena.",
+            "Navega libremente: SuperPSX, Google o cualquier pagina. La descarga se captura igual.",
             false
         )
         if (isMochaHost(initialUrl)) {
             tab.web.loadUrl(SUPERPSX_HOME)
             guard()
         } else {
-            tab.web.loadUrl(initialUrl.ifBlank { SUPERPSX_HOME })
+            tab.web.loadUrl(initialUrl.ifBlank { homeUrl() })
         }
     }
 
@@ -110,7 +113,7 @@ class BrowserScreen(
             guard()
             return
         }
-        (active ?: newTab()).web.loadUrl(url)
+        (active ?: newTab(withHome = false)).web.loadUrl(url)
     }
 
     /** Devuelve true si el boton Atras fue consumido por el navegador. */
@@ -137,6 +140,8 @@ class BrowserScreen(
         if (closed) return
         closed = true
         switcherOpen = false
+        currentDialog?.dismiss()
+        currentDialog = null
         flushCookies()
         destroyTabs()
         screen = null
@@ -148,6 +153,8 @@ class BrowserScreen(
         if (closed) return
         closed = true
         switcherOpen = false
+        currentDialog?.dismiss()
+        currentDialog = null
         flushCookies()
         destroyTabs()
         screen = null
@@ -220,7 +227,7 @@ class BrowserScreen(
         }
 
         val btnHome = iconGlyph(R.drawable.ic_br_home) {
-            (active ?: newTab()).web.loadUrl(SUPERPSX_HOME)
+            (active ?: newTab()).web.loadUrl(homeUrl())
         }.apply {
             contentDescription = "Inicio"
             setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -272,7 +279,7 @@ class BrowserScreen(
         })
 
         val btnPlus = iconGlyph(R.drawable.ic_br_plus) {
-            newTab().web.loadUrl(SUPERPSX_HOME)
+            newTab()
         }.apply {
             contentDescription = "Nueva pestaña"
             setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -390,17 +397,15 @@ class BrowserScreen(
         (active ?: newTab()).web.loadUrl(url)
     }
 
-    private fun normalizeInput(raw: String): String {
-        if (raw.startsWith("http://") || raw.startsWith("https://")) return raw
-        if (raw.contains(" ") || !raw.contains(".")) {
-            return SUPERPSX_HOME + "?s=" + URLEncoder.encode(raw, "UTF-8")
-        }
-        return "https://$raw"
-    }
+    private fun normalizeInput(raw: String): String = HomePagePolicy.searchUrl(homeUrl(), raw)
 
     // ───────────────────────── Pestañas ─────────────────────────
 
-    private fun newTab(): Tab {
+    private fun newTab(withHome: Boolean = true): Tab {
+        if (tabs.size >= MAX_TABS) {
+            val victim = tabs.firstOrNull { it !== active } ?: tabs.firstOrNull()
+            victim?.let { closeTab(it) }
+        }
         val web = WebView(activity)
         val tab = Tab(web)
         web.tag = tab
@@ -410,6 +415,7 @@ class BrowserScreen(
         select(tab)
         updateTabCounter()
         if (switcherOpen) rebuildTabGrid()
+        if (withHome) web.loadUrl(homeUrl())
         return tab
     }
 
@@ -483,7 +489,7 @@ class BrowserScreen(
             isFocusable = true
             contentDescription = "Nueva pestaña"
             setOnClickListener {
-                newTab().web.loadUrl(SUPERPSX_HOME)
+                newTab()
                 hideTabSwitcher()
             }
         }
@@ -757,12 +763,8 @@ class BrowserScreen(
                 if (closed) return false
                 // Fuera los popups de anuncios: solo se abre pestaña si hubo un toque real.
                 if (!isUserGesture) return false
-                if (tabs.size >= MAX_TABS) {
-                    val victim = tabs.firstOrNull { it !== active } ?: tabs.firstOrNull()
-                    victim?.let { closeTab(it) }
-                }
                 val opener = view.tag as? Tab
-                val tab = newTab()
+                val tab = newTab(withHome = false)
                 tab.openerSuperpsx = opener != null && isSuperpsxHost(opener.docUrl)
                 tab.firstNavPending = true
                 // Si el popup solo inicia una descarga no habra navegacion: el Referer real es
@@ -875,7 +877,10 @@ class BrowserScreen(
     private fun showPkgDialog(pkg: Pkg) {
         if (closed || activity.isFinishing) return
         val mb = pkg.size / 1048576L
-        showAppDialog(
+        // Un solo diálogo visible: si la cadena detecta otro PKG, reemplaza al anterior en vez
+        // de apilar ventanas que bloquean el navegador.
+        currentDialog?.dismiss()
+        currentDialog = showAppDialog(
             context = activity,
             title = "PKG listo para la PS4",
             messageLines = listOf("PKG listo: ${pkg.id} (${mb} MB)"),
@@ -893,13 +898,14 @@ class BrowserScreen(
     private fun guard() {
         if (closed || activity.isFinishing) return
         active?.let { syncAddress(it.docUrl) }
-        showAppDialog(
+        currentDialog?.dismiss()
+        currentDialog = showAppDialog(
             context = activity,
             title = GUARD_TITLE,
             messageLines = listOf(GUARD_MESSAGE),
             positiveLabel = "Abrir SuperPSX",
             negativeLabel = "Cancelar",
-            onPositive = { (active ?: newTab()).web.loadUrl(SUPERPSX_HOME) },
+            onPositive = { (active ?: newTab(withHome = false)).web.loadUrl(SUPERPSX_HOME) },
             onNegative = null,
             onCancel = null
         )
@@ -966,11 +972,17 @@ class BrowserScreen(
             return item
         }
 
+        menu.addView(row("Inicio", R.drawable.ic_br_home) {
+            (active ?: newTab()).web.loadUrl(homeUrl())
+        })
+        menu.addView(row("Página de inicio…", R.drawable.ic_br_star) {
+            homeConfigDialog()
+        })
         menu.addView(row(if (desktop) "Vista: Escritorio" else "Vista: Movil", R.drawable.ic_br_desktop) {
             toggleMode()
         })
         menu.addView(row("Nueva pestaña", R.drawable.ic_br_plus) {
-            newTab().web.loadUrl(SUPERPSX_HOME)
+            newTab()
             hideTabSwitcher()
         })
         menu.addView(row("Cerrar navegador", R.drawable.ic_br_exit) {
@@ -987,6 +999,67 @@ class BrowserScreen(
             isOutsideTouchable = true
         }
         popup.showAsDropDown(anchor, 0, dp(6), Gravity.END)
+    }
+
+    /** Configuración de la página de inicio: URL propia, Google, página actual o SuperPSX. */
+    private fun homeConfigDialog() {
+        if (closed || activity.isFinishing) return
+        currentDialog?.dismiss()
+        val options = arrayOf(
+            "Escribir una URL personalizada",
+            "Usar Google",
+            "Usar la página actual",
+            "Restaurar SuperPSX"
+        )
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle("Página de inicio")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> editHomeUrl()
+                    1 -> setHome(HomePagePolicy.GOOGLE_HOME)
+                    2 -> setHome(active?.docUrl)
+                    else -> setHome(HomePagePolicy.DEFAULT_HOME)
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .create()
+        dialog.show()
+        currentDialog = dialog
+    }
+
+    private fun editHomeUrl() {
+        if (closed || activity.isFinishing) return
+        currentDialog?.dismiss()
+        val input = EditText(activity).apply {
+            setText(homeUrl())
+            setSelection(text.length)
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setTextColor(activity.getColor(R.color.text_primary))
+            setHintTextColor(activity.getColor(R.color.br_hint))
+        }
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle("Página de inicio personalizada")
+            .setView(input)
+            .setPositiveButton("Guardar") { _, _ -> setHome(input.text.toString()) }
+            .setNegativeButton("Cancelar", null)
+            .create()
+        dialog.show()
+        currentDialog = dialog
+    }
+
+    private fun setHome(raw: String?) {
+        if (raw.isNullOrBlank() || raw == "about:blank") {
+            note("No se puede usar esa página como inicio.", true)
+            return
+        }
+        val normalized = HomePagePolicy.normalize(raw)
+        if (normalized == null) {
+            note("URL no válida. Usa por ejemplo https://www.superpsx.com/", true)
+            return
+        }
+        onHomeChange(normalized)
+        note("Página de inicio: $normalized", false)
     }
 
     private fun label(text: String, size: Float, color: Int, bold: Boolean = false, gravity: Int = Gravity.CENTER_VERTICAL): TextView {

@@ -1,8 +1,9 @@
-package com.example.ps4pkgmanager
+package com.jonaaxsic.pkgbridge
 
 import android.content.Context
 import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Última tarea enviada a una PS4, identificada por host + content_id + tamaño. */
 class TaskRecord(
@@ -29,8 +30,8 @@ object ConnState {
     /** Última URL escrita en el formulario, para restaurarla al volver. */
     @Volatile var url: String = ""
 
-    /** Cola de PKG pendientes (base -> update -> DLC), en orden. */
-    @Volatile var queue: MutableList<String> = mutableListOf()
+    /** Cola de PKG pendientes (base -> update -> DLC), en orden. Segura entre hilos. */
+    @Volatile var queue: MutableList<String> = CopyOnWriteArrayList()
 
     /** Tareas enviadas a la PS4, para no repetir el mismo install. */
     val tasks: MutableMap<String, TaskRecord> = ConcurrentHashMap()
@@ -81,14 +82,15 @@ object ConnState {
         val s = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         url = s.getString("url", "") ?: ""
         queue = (s.getString("queue", "") ?: "")
-            .split("\n").map { it.trim() }.filter { it.startsWith("http") }.toMutableList()
+            .split("\n").map { it.trim() }.filter { it.startsWith("http") }
+            .let { CopyOnWriteArrayList(it) }
         tasks.clear()
         (s.getString("tasks", "") ?: "").split("\n").forEach { line ->
             val parts = line.split("|")
             if (parts.size >= 4) {
                 val record = TaskRecord(
                     key = parts[0],
-                    status = if (parts[1] == "SUBMITTING") "UNKNOWN" else parts[1],
+                    status = if (parts[1] == TaskStatus.SUBMITTING) TaskStatus.UNKNOWN else parts[1],
                     taskId = parts[2].toIntOrNull() ?: 0,
                     updatedAt = parts[3].toLongOrNull() ?: 0L,
                     direct = parts.size > 4 && parts[4] == "1"

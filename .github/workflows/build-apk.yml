@@ -39,6 +39,32 @@ jobs:
         with:
           gradle-version: 8.9
 
+      # La release manual usa una clave propia y persistente. Si faltan los secretos, el job
+      # falla antes de compilar en vez de publicar un APK firmado con una clave efimera.
+      - name: Configurar firma de release
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PKG_BRIDGE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.PKG_BRIDGE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PKG_BRIDGE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.PKG_BRIDGE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${STORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "Faltan los secretos de firma: PKG_BRIDGE_KEYSTORE_BASE64, PKG_BRIDGE_KEYSTORE_PASSWORD, PKG_BRIDGE_KEY_ALIAS y PKG_BRIDGE_KEY_PASSWORD." >&2
+            echo "Una release no se publica con una firma distinta a la version instalada." >&2
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore.jks
+          {
+            echo "storeFile=keystore.jks"
+            echo "storePassword=${STORE_PASSWORD}"
+            echo "keyAlias=${KEY_ALIAS}"
+            echo "keyPassword=${KEY_PASSWORD}"
+          } > keystore.properties
+          echo "REQUIRE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+
       # Solo en un release manual: fija la version pedida y calcula el versionCode.
       - name: Preparar version (solo release manual)
         id: version
@@ -94,8 +120,19 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           grep -E 'version(Code|Name)' "$FILE"
 
-      - name: Compilar y probar
-        run: gradle test assembleRelease
+      - name: Probar
+        run: gradle test
+
+      - name: Compilar release
+        run: gradle assembleRelease
+
+      - name: Verificar firma (solo release manual)
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk
 
       - name: Preparar APK
         id: apk
@@ -138,6 +175,11 @@ jobs:
           {
             echo "## PKG-BRIDGE V${{ steps.version.outputs.name }}"
             echo ""
+            NOTES_FILE="docs/release-notes/${TAG}.md"
+            if [ -f "$NOTES_FILE" ]; then
+              cat "$NOTES_FILE"
+              echo ""
+            fi
             echo "### Cambios incluidos"
             echo ""
             echo "${CHANGES}"

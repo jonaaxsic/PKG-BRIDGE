@@ -1,4 +1,4 @@
-package com.example.ps4pkgmanager
+package com.jonaaxsic.pkgbridge
 
 import java.io.DataInputStream
 import java.net.HttpURLConnection

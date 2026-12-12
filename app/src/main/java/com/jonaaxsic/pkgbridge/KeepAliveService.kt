@@ -1,4 +1,4 @@
-package com.example.ps4pkgmanager
+package com.jonaaxsic.pkgbridge
 
 import android.app.Notification
 import android.app.NotificationChannel

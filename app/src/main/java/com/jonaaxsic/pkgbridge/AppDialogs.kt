@@ -1,4 +1,4 @@
-package com.example.ps4pkgmanager
+package com.jonaaxsic.pkgbridge
 
 import android.app.Dialog
 import android.content.Context
@@ -25,7 +25,7 @@ fun showAppDialog(
     onNegative: (() -> Unit)? = null,
     onCancel: (() -> Unit)? = null,
     iconRes: Int? = null
-) {
+): Dialog {
     val root = LayoutInflater.from(context).inflate(R.layout.dialog_app_action, null)
     root.findViewById<ImageView>(R.id.daIcon).setImageResource(iconRes ?: R.drawable.ic_plug)
     root.findViewById<TextView>(R.id.daTitle).text = title
@@ -63,4 +63,5 @@ fun showAppDialog(
     d.setOnCancelListener { onCancel?.invoke() }
     d.show()
     dialog = d
+    return d
 }

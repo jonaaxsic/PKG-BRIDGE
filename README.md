@@ -20,6 +20,27 @@ La aplicación funciona como un puente entre el enlace del archivo PKG y la PS4:
 
 El archivo PKG **no se guarda en el teléfono**. El teléfono solo transmite la información y el enlace de descarga a la consola, y la PS4 realiza la descarga e instalación.
 
+## Novedades de V1.0.1
+
+- **Identidad nueva:** el paquete pasa a `com.jonaaxsic.pkgbridge`. Android la instala como una
+  aplicación separada de V1.0; no hereda su configuración ni su cola. V1.0 puede seguir instalada.
+- **Campo de URL cómodo:** al enfocar se selecciona todo el texto, el doble toque también, y el
+  teclado ya no tapa el campo (`adjustResize`). Borrar o pegar texto no dispara una preparación
+  automática: la URL se prepara con **Listo** en el teclado, **Pegar**, **Enviar a PS4**, la cola
+  o un enlace compartido desde otra app.
+- **Navegador libre con inicio configurable:** SuperPSX es el inicio predeterminado, pero el menú
+  permite usar Google, una URL personalizada, la página actual o restaurar SuperPSX. Las pestañas
+  nuevas abren el inicio elegido y cualquier sitio HTTP(S) se puede navegar.
+- **Seguridad del relay:** el puente se enlaza a la interfaz local que llega a la PS4, exige un
+  token aleatorio por transferencia y valida la IP de la consola. Un dispositivo desconocido recibe
+  403.
+- **Estados de tarea separados:** `ACCEPTED` ya no significa `COMPLETED`; la app distingue
+  descarga en curso, completada, fallida y `UNKNOWN`, y no reenvía a ciegas una tarea que pudo
+  aceptarse.
+- **Firma release persistente:** V1.0.1 se firma con un keystore propio. Las releases manuales del
+  workflow exigen los secretos `PKG_BRIDGE_KEYSTORE_BASE64`, `PKG_BRIDGE_KEYSTORE_PASSWORD`,
+  `PKG_BRIDGE_KEY_ALIAS` y `PKG_BRIDGE_KEY_PASSWORD`; si faltan, el job falla antes de publicar.
+
 ## Descarga autónoma (V1.0)
 
 Cuando el enlace final del PKG se puede descargar sin cookies ni Referer (por ejemplo, los enlaces
@@ -36,10 +57,14 @@ firmados de MoCha y SuperPSX), la app envía esa URL directamente a la consola:
 
 ## Navegador
 
-El navegador de SuperPSX/MoCha tiene una barra de una sola fila con Inicio, dirección,
-nuevo botón (+), contador de pestañas y menú. El contador abre un selector de pestañas en
-cuadrícula: cada pestaña muestra su título, una miniatura de la página y un botón para
-cerrarla; tocar una tarjeta la activa.
+El navegador tiene una barra de una sola fila con Inicio, dirección, nuevo botón (+), contador de
+pestañas y menú. El contador abre un selector de pestañas en cuadrícula: cada pestaña muestra su
+título, una miniatura de la página y un botón para cerrarla; tocar una tarjeta la activa.
+
+El menú incluye **Página de inicio…** para elegir SuperPSX (predeterminada), Google, una URL
+personalizada, la página actual o restaurar SuperPSX. La preferencia se guarda y se aplica a las
+pestañas nuevas. La navegación no está limitada a SuperPSX: cualquier sitio HTTP(S) funciona y la
+captura de PKG se valida igual en todas las páginas.
 
 ## Compatibilidad
 
