@@ -20,50 +20,13 @@ La aplicación funciona como un puente entre el enlace del archivo PKG y la PS4:
 
 El archivo PKG **no se guarda en el teléfono**. El teléfono solo transmite la información y el enlace de descarga a la consola, y la PS4 realiza la descarga e instalación.
 
-## Novedades de V1.0.1
 
-- **Identidad nueva:** el paquete pasa a `com.jonaaxsic.pkgbridge`. Android la instala como una
-  aplicación separada de V1.0; no hereda su configuración ni su cola. V1.0 puede seguir instalada.
-- **Campo de URL cómodo:** al enfocar se selecciona todo el texto, el doble toque también, y el
-  teclado ya no tapa el campo (`adjustResize`). Borrar o pegar texto no dispara una preparación
-  automática: la URL se prepara con **Listo** en el teclado, **Pegar**, **Enviar a PS4**, la cola
-  o un enlace compartido desde otra app.
-- **Navegador libre con inicio configurable:** SuperPSX es el inicio predeterminado, pero el menú
-  permite usar Google, una URL personalizada, la página actual o restaurar SuperPSX. Las pestañas
-  nuevas abren el inicio elegido y cualquier sitio HTTP(S) se puede navegar.
-- **Seguridad del relay:** el puente se enlaza a la interfaz local que llega a la PS4, exige un
-  token aleatorio por transferencia y valida la IP de la consola. Un dispositivo desconocido recibe
-  403.
-- **Estados de tarea separados:** `ACCEPTED` ya no significa `COMPLETED`; la app distingue
-  descarga en curso, completada, fallida y `UNKNOWN`, y no reenvía a ciegas una tarea que pudo
-  aceptarse.
-- **Firma release persistente:** V1.0.1 se firma con un keystore propio. Las releases manuales del
-  workflow exigen los secretos `PKG_BRIDGE_KEYSTORE_BASE64`, `PKG_BRIDGE_KEYSTORE_PASSWORD`,
-  `PKG_BRIDGE_KEY_ALIAS` y `PKG_BRIDGE_KEY_PASSWORD`; si faltan, el job falla antes de publicar.
-
-## Descarga autónoma (V1.0)
-
-Cuando el enlace final del PKG se puede descargar sin cookies ni Referer (por ejemplo, los enlaces
-firmados de MoCha y SuperPSX), la app envía esa URL directamente a la consola:
-
-- La PS4 descarga **desde el servidor del archivo**, no a través del teléfono.
-- Puedes cerrar la app, apagar el teléfono o sacarlo de la red: la descarga continúa en la PS4,
-  siempre que la consola siga conectada a un Wi-Fi con Internet.
-- La comprobación se hace desde el teléfono, en la misma red que la PS4.
-- Si el enlace requiere cookies o Referer, la app usa el modo puente y muestra el aviso de
-  mantenerla abierta hasta que la descarga termine.
-- La cola de varios PKG se envía en orden desde la app: solo la descarga en curso continúa sin el
-  teléfono; la siguiente espera a que la app vuelva a la red y confirme que terminó la anterior.
 
 ## Navegador
 
-El navegador tiene una barra de una sola fila con Inicio, dirección, nuevo botón (+), contador de
-pestañas y menú. El contador abre un selector de pestañas en cuadrícula: cada pestaña muestra su
-título, una miniatura de la página y un botón para cerrarla; tocar una tarjeta la activa.
-
-El menú incluye **Página de inicio…** para elegir SuperPSX (predeterminada), Google, una URL
-personalizada, la página actual o restaurar SuperPSX. La preferencia se guarda y se aplica a las
-pestañas nuevas. La navegación no está limitada a SuperPSX: cualquier sitio HTTP(S) funciona y la
+El navegador el menú incluye **Página de inicio…** para elegir  (predeterminada), Google, una URL
+personalizada, la página actual o  La de preferencia de cada uno, se guarda y se aplica a las
+pestañas nuevas. La navegación no está limitada  cualquier sitio HTTP(S) funciona y la
 captura de PKG se valida igual en todas las páginas.
 
 ## Compatibilidad
@@ -101,7 +64,7 @@ Desplaza las capturas horizontalmente para ver el funcionamiento de la aplicaci�
 - PKG BRIDGE no descarga el archivo en el teléfono: transmite la tarea al Payload Server y la PS4 descarga e instala el PKG.
 - La aplicación no proporciona juegos, enlaces de juegos ni ningún otro tipo de contenido.
 - No es una tienda ni un catálogo de contenido.
-- Solo funciona como gestor y puente de instalación para archivos PKG proporcionados por el usuario.
+- Solo funciona como gestor y puente de instalación para archivos PKG proporcionados por el usuario. no se almacen en el movil 
 
 ## Versiones
 
