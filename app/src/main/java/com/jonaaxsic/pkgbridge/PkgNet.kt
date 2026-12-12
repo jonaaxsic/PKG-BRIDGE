@@ -43,6 +43,18 @@ object PkgNet {
     }
 
     /**
+     * La consola valida la extension del path de la URL, no el fragmento ni la query: si el path
+     * no termina en `.pkg`, BGFT rechaza la descarga con 0x80990033/CE-32942 aunque el archivo
+     * sea un PKG valido (probado contra la consola real con un enlace de S3 presignado sin
+     * extension). En ese caso el modo directo no sirve y el enlace debe ir por el relay, que
+     * siempre sirve un path terminado en `.pkg`. El sondeo del archivo sigue siendo necesario.
+     */
+    fun directPathAllowed(link: String): Boolean {
+        val path = link.substringBefore('#').substringBefore('?')
+        return path.endsWith(".pkg", ignoreCase = true)
+    }
+
+    /**
      * Abre el enlace como lo haria el navegador: mismo User-Agent, cookies del WebView (cf_clearance,
      * sesion) y Referer. Sigue las redirecciones a mano (incluido http<->https) y reenvia las cookies
      * que correspondan a cada salto.

@@ -22,7 +22,10 @@ object RelayGuard {
     /** Acepta solo la petición del host PS4 esperado y con el path exacto del token. */
     fun accepts(requestLine: String?, remoteIp: String?, expectedIp: String, token: String): Boolean {
         if (normalizeIp(remoteIp) != normalizeIp(expectedIp)) return false
-        val path = requestLine?.split(" ")?.getOrNull(1) ?: return false
+        val target = requestLine?.split(" ")?.getOrNull(1) ?: return false
+        // BGFT agrega sus propios parametros a la URL (downloadId, r, threadId...): el path
+        // se compara sin query ni fragmento.
+        val path = target.substringBefore('?').substringBefore('#')
         return path == pathFor(token)
     }
 

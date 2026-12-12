@@ -688,8 +688,18 @@ class MainActivity : Activity() {
                 }
                 if (mine != run) return@Thread
                 say("Comprobando si el enlace puede descargarse solo…")
-                val direct = PkgNet.probeDirect(pkg.url, pkg.ua ?: ua)
+                val probe = PkgNet.probeDirect(pkg.url, pkg.ua ?: ua)
                 if (mine != run) return@Thread
+                // La PS4 valida la extension del path: un enlace publico sin .pkg (S3
+                // presignado) responde bien al sondeo pero BGFT lo rechaza con 0x80990033.
+                // Ese enlace solo puede ir por el relay, que si sirve un path .pkg.
+                val direct = probe && PkgNet.directPathAllowed(pkg.url)
+                if (probe && !direct) {
+                    say(
+                        "La consola exige que la URL termine en .pkg: este enlace se enviará por el puente.",
+                        Tone.INFO
+                    )
+                }
                 val urlToSend = if (direct) {
                     relay?.close()
                     relay = null

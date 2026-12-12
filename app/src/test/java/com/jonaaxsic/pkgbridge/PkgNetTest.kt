@@ -221,6 +221,29 @@ class PkgNetTest {
         assertFalse(PkgNet.probeDirect("${server.base}/fake", "UA"))
     }
 
+    @Test
+    fun `directPathAllowed requires a pkg extension in the url path`() {
+        // Enlace presignado real (S3): el archivo es un PKG pero el path no termina en .pkg;
+        // la consola lo rechaza con 0x80990033 y debe ir por el relay.
+        val s3 = "https://charming-glaser.s3.bhs.io.cloud.ovh.net/Qy8xsZLKfU" +
+            "?response-content-disposition=attachment&X-Amz-Signature=abc"
+        assertFalse(PkgNet.directPathAllowed(s3))
+        // Path .pkg con query firmada: la consola la acepta (con el fragmento de ps4DirectUrl).
+        assertTrue(
+            PkgNet.directPathAllowed(
+                "https://stor3.zeppla.online/abc/%5BSuperPSX%5D-Dragon.Ball.Xenoverse.2-PS4.pkg" +
+                    "?token=SlqTdPu&expires=1797097894"
+            )
+        )
+        assertTrue(PkgNet.directPathAllowed("http://192.168.1.50:9999/game.pkg"))
+        assertTrue(PkgNet.directPathAllowed("http://192.168.1.50:9999/GAME.PKG#x"))
+        assertFalse(
+            PkgNet.directPathAllowed(
+                "https://drive.usercontent.google.com/download?id=1&export=download&confirm=t"
+            )
+        )
+    }
+
     @Test fun ps4DirectUrlEndsInPkgForConsole() {
         // URL firmada de MoCha: termina en .pkg en el path pero lleva query -> CE-32942 sin el fragmento.
         val firmada = "https://stor3.zeppla.online/abc/%5BSuperPSX%5D-Dragon.Ball.Xenoverse.2-PS4.pkg" +
