@@ -1,5 +1,17 @@
 # PKG BRIDGE V1.0.3
 
+## Conexión con el payload más fiable
+
+- **Reintento automático al conectar.** Si el PayLoader de GoldHEN acaba de activarse, el
+  puerto 9090 puede tardar en aceptar. La app reintenta el envío mientras no sea aceptado y
+  espera a que el 12800 responda, sin reenviar el payload (reenviarlo reiniciaría el payload de
+  la consola).
+- **Dos intentos antes de fallar**, con la causa real en el mensaje: "no se pudo enviar el
+  payload" (9090 cerrado) o "el payload se envió, pero el puerto 12800 no respondió".
+- **El "Conectado" guardado ya no se cree a ciegas.** Al volver a la app se comprueba el 12800
+  y, si no responde, se recarga el payload una vez; si tampoco así responde, se pasa a
+  Desconectado y se pide reconectar. Ya no hace falta borrar los datos de la app.
+
 ## Rediseño y actualizaciones
 
 - **Home nuevo, sin barra de pestañas, con dos tarjetas.** `CONEXIÓN` reúne la consola, la

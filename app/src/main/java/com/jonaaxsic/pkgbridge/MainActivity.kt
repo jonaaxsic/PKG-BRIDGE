@@ -636,8 +636,20 @@ class MainActivity : Activity() {
         connGen += 1
         val gen = connGen
         Thread {
-            try {
-                Console.loadPayload(this, target)
+            // El PayLoader recién activado puede tardar en aceptar: un segundo intento evita
+            // que el usuario tenga que tocar Conectar de nuevo.
+            var failure: Exception? = null
+            for (attempt in 1..2) {
+                try {
+                    Console.loadPayload(this, target)
+                    failure = null
+                    break
+                } catch (e: Exception) {
+                    failure = e
+                    if (attempt < 2) Thread.sleep(1200)
+                }
+            }
+            if (failure == null) {
                 runOnUiThread {
                     if (gen == connGen) {
                         host = target
@@ -649,14 +661,15 @@ class MainActivity : Activity() {
                         else say("Listo. Conectado y preparado.", Tone.OK)
                     }
                 }
-            } catch (e: Exception) {
-                Log.w("PKG-BRIDGE", "No se pudo conectar con $target", e)
+            } else {
+                Log.w("PKG-BRIDGE", "No se pudo conectar con $target", failure)
                 runOnUiThread {
                     if (gen == connGen) {
                         conn = Conn.OFF
                         render()
                         say(
                             "No se pudo conectar con $target.\n" +
+                                "${failure.message}\n" +
                                 "Activa el PayLoader (puerto 9090) de GoldHEN y usa la IP de esa consola.",
                             Tone.ERROR
                         )
@@ -1573,9 +1586,42 @@ class MainActivity : Activity() {
             KeepAliveService.start(this)
             render()
             say("Conectado con $host.")
+            verifyConnection()
         }
         // La cola se restaura también sin conexión: el usuario puede revisarla o vaciarla.
         renderQueue()
+    }
+
+    /**
+     * El estado "Conectado" se guarda y se restaura, pero la consola pudo reiniciarse o perder
+     * el payload. Se comprueba el 12800 de verdad y, si no responde, se vuelve a cargar el
+     * payload una vez; solo si tampoco así responde se pasa a Desconectado.
+     */
+    private fun verifyConnection() {
+        val target = host
+        if (target.isEmpty()) return
+        val gen = connGen
+        Thread {
+            val ok = try {
+                Console.loadPayload(this, target)
+                true
+            } catch (e: Exception) {
+                false
+            }
+            if (ok) return@Thread
+            runOnUiThread {
+                if (gen != connGen || conn != Conn.ON || host != target) return@runOnUiThread
+                ConnState.clear()
+                ConnState.persist(this)
+                KeepAliveService.stop(this)
+                render()
+                say(
+                    "La conexión con $target ya no responde.\n" +
+                        "Activa el PayLoader en GoldHEN y toca Conectar.",
+                    Tone.ERROR
+                )
+            }
+        }.start()
     }
 
     private fun shared(intent: Intent) {

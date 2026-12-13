@@ -817,7 +817,7 @@ class BrowserScreen(
         val tab = web.tag as? Tab
         if (!url.startsWith("http")) {
             if (tab === active) {
-                note("La pagina genero una descarga local que la PS4 no puede abrir.", true)
+                note("Ese boton descarga dentro del navegador y la PS4 no puede abrirlo. Usa el boton Download normal.", true)
             }
             return
         }
