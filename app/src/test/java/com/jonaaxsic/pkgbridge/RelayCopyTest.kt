@@ -209,10 +209,9 @@ class RelayCopyTest {
                         }
                         val out = client.getOutputStream()
                         if (ignored) {
-                            out.write(
-                                "HTTP/1.1 200 OK\r\nContent-Length: ${data.size}\r\n" +
-                                    "Connection: close\r\n\r\n".toByteArray(Charsets.ISO_8859_1)
-                            )
+                            val head = "HTTP/1.1 200 OK\r\nContent-Length: ${data.size}\r\n" +
+                                "Connection: close\r\n\r\n"
+                            out.write(head.toByteArray(Charsets.ISO_8859_1))
                             out.write(data)
                             out.flush()
                             return@use
