@@ -54,6 +54,14 @@ object UpdateChecker {
         return false
     }
 
+    /** Solo se ofrece descarga si hay una version estrictamente nueva y un APK adjunto. */
+    fun shouldOfferUpdate(current: String, latest: String?, hasApk: Boolean): Boolean =
+        latest != null && hasApk && isNewer(latest, current)
+
+    /** Una descarga guardada solo sirve mientras su version siga siendo mas nueva que la instalada. */
+    fun shouldKeepDownload(current: String, downloadedVersion: String?): Boolean =
+        downloadedVersion != null && isNewer(downloadedVersion, current)
+
     fun parse(json: String): ReleaseInfo? = try {
         val o = JSONObject(json)
         val tag = o.optString("tag_name")

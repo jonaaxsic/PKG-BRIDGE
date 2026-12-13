@@ -17,22 +17,16 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.TextView
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
-
-private const val REPOSITORY_URL = "https://github.com/jonaaxsic/PKG-BRIDGE"
 
 /**
- * Pantalla de Configuracion superpuesta al home: pagina de inicio del navegador y
- * comprobacion/descarga/instalacion de la ultima release publicada en GitHub.
+ * Pantalla de Configuracion superpuesta al home: comprobacion, descarga e instalacion de la
+ * ultima release publicada en GitHub. La pagina de inicio del navegador se edita desde el
+ * menu del propio navegador.
  */
 class SettingsScreen(
     private val activity: Activity,
     private val view: View,
     private val prefs: BrowserPreferences,
-    private val onOpenUrl: (String) -> Unit,
     private val onMessage: (String) -> Unit
 ) {
 
@@ -40,13 +34,8 @@ class SettingsScreen(
 
     private lateinit var tvHomeValue: TextView
     private lateinit var tvUpdateStatus: TextView
-    private lateinit var updateCard: View
-    private lateinit var tvUpdateVersion: TextView
-    private lateinit var tvUpdateSize: TextView
-    private lateinit var tvUpdateNotes: TextView
     private lateinit var btnUpdateAction: View
     private lateinit var tvUpdateAction: TextView
-    private lateinit var btnOpenRelease: View
     private lateinit var tvAboutVersion: TextView
 
     private var release: ReleaseInfo? = null
@@ -59,33 +48,28 @@ class SettingsScreen(
     init {
         tvHomeValue = view.findViewById(R.id.tvHomeValue)
         tvUpdateStatus = view.findViewById(R.id.tvUpdateStatus)
-        updateCard = view.findViewById(R.id.updateCard)
-        tvUpdateVersion = view.findViewById(R.id.tvUpdateVersion)
-        tvUpdateSize = view.findViewById(R.id.tvUpdateSize)
-        tvUpdateNotes = view.findViewById(R.id.tvUpdateNotes)
         btnUpdateAction = view.findViewById(R.id.btnUpdateAction)
         tvUpdateAction = view.findViewById(R.id.tvUpdateAction)
-        btnOpenRelease = view.findViewById(R.id.btnOpenRelease)
         tvAboutVersion = view.findViewById(R.id.tvAboutVersion)
 
         view.findViewById<View>(R.id.btnSettingsBack).setOnClickListener { close() }
         view.findViewById<View>(R.id.rowHomePage).setOnClickListener { editHome() }
         view.findViewById<View>(R.id.rowUpdates).setOnClickListener { check(manual = true) }
         view.findViewById<View>(R.id.rowAbout).setOnClickListener { showAbout() }
-        view.findViewById<View>(R.id.rowDeveloper).setOnClickListener { showDeveloper() }
         view.findViewById<View>(R.id.rowCredits).setOnClickListener { showCredits() }
         view.findViewById<View>(R.id.rowLicenses).setOnClickListener { showLicenses() }
         btnUpdateAction.setOnClickListener { primaryAction() }
-        btnOpenRelease.setOnClickListener {
-            onOpenUrl(release?.htmlUrl ?: UpdateChecker.RELEASES_URL)
-        }
 
         tvAboutVersion.text = "Versión ${versionName()}"
         refreshHome()
+
         downloadId = updatePrefs.getLong("downloadId", -1L)
-        if (downloadId > 0) {
+        val downloadedVersion = updatePrefs.getString("downloadVersion", null)
+        if (!UpdateChecker.shouldKeepDownload(versionName(), downloadedVersion)) {
+            // Descarga vieja o de una version ya instalada: no debe quedar un "Instalar" fantasma.
+            clearDownload()
+        } else if (downloadId > 0) {
             registerReceiver()
-            refreshDownload()
         }
     }
 
@@ -137,10 +121,17 @@ class SettingsScreen(
                         .putLong("lastCheck", System.currentTimeMillis())
                         .putString("latestVersion", result.version)
                         .apply()
+                    syncDownloadWith(result)
                     renderRelease(result)
                 }
             }
         }.start()
+    }
+
+    /** Una descarga solo sirve para la release que se esta consultando ahora. */
+    private fun syncDownloadWith(info: ReleaseInfo) {
+        val saved = updatePrefs.getString("downloadVersion", null)
+        if (downloadId > 0 && saved != info.version) clearDownload()
     }
 
     private fun renderRelease(info: ReleaseInfo) {
@@ -149,36 +140,25 @@ class SettingsScreen(
         tvUpdateStatus.text = if (newer) {
             "Nueva versión ${info.version} disponible"
         } else {
-            "Estás al día (última versión ${info.version})"
+            "Estás al día (V$current)"
         }
-        updateCard.visibility = View.VISIBLE
-        tvUpdateVersion.text = info.title.ifBlank { "PKG BRIDGE V${info.version}" }
 
-        val parts = mutableListOf("V${info.version}")
-        if (info.size > 0) parts.add("${info.size / 1048576L} MB")
-        formatDate(info.publishedAt)?.let { parts.add(it) }
-        tvUpdateSize.text = parts.joinToString(" · ")
-
-        tvUpdateNotes.text = info.notes.ifBlank { "Sin notas de la versión." }
-        btnUpdateAction.visibility = if (info.apkUrl != null) View.VISIBLE else View.GONE
-        tvUpdateAction.text = "Descargar última versión"
+        // Sin version nueva (o sin APK) no hay boton: no queda una card de actualizacion vacia.
+        if (!UpdateChecker.shouldOfferUpdate(current, info.version, info.apkUrl != null)) {
+            btnUpdateAction.visibility = View.GONE
+            clearDownload()
+            return
+        }
+        btnUpdateAction.visibility = View.VISIBLE
+        tvUpdateAction.text = "Descargar V${info.version}"
         refreshDownload()
-    }
-
-    private fun formatDate(raw: String): String? {
-        if (raw.isBlank()) return null
-        return try {
-            val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
-            parser.timeZone = TimeZone.getTimeZone("UTC")
-            val date = parser.parse(raw) ?: return null
-            SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(date)
-        } catch (e: Exception) {
-            null
-        }
     }
 
     private fun primaryAction() {
         val info = release ?: return
+        val current = versionName()
+        if (!UpdateChecker.shouldOfferUpdate(current, info.version, info.apkUrl != null)) return
+
         when (ReleaseDownloader.status(activity, downloadId)) {
             DownloadManager.STATUS_SUCCESSFUL -> {
                 install()
@@ -188,20 +168,20 @@ class SettingsScreen(
                 onMessage("La descarga ya está en curso. Revisá la notificación.")
                 return
             }
-            DownloadManager.STATUS_FAILED -> {
-                downloadId = -1L
-                updatePrefs.edit().remove("downloadId").apply()
-            }
+            DownloadManager.STATUS_FAILED -> clearDownload()
             else -> Unit
         }
+
         val id = ReleaseDownloader.enqueue(activity, info)
         if (id == null) {
-            onMessage("No se pudo iniciar la descarga. Abrí la release en el navegador.")
-            onOpenUrl(info.htmlUrl)
+            onMessage("No se pudo iniciar la descarga. Probá de nuevo en unos minutos.")
             return
         }
         downloadId = id
-        updatePrefs.edit().putLong("downloadId", id).apply()
+        updatePrefs.edit()
+            .putLong("downloadId", id)
+            .putString("downloadVersion", info.version)
+            .apply()
         tvUpdateStatus.text = "Descargando V${info.version}…"
         tvUpdateAction.text = "Descargando…"
         onMessage("Descarga iniciada. Al terminar, tocá Instalar en Configuración.")
@@ -220,24 +200,44 @@ class SettingsScreen(
     }
 
     private fun refreshDownload() {
-        if (downloadId <= 0) return
+        val info = release ?: return
+        if (!UpdateChecker.shouldOfferUpdate(versionName(), info.version, info.apkUrl != null)) {
+            btnUpdateAction.visibility = View.GONE
+            return
+        }
+        if (downloadId <= 0) {
+            btnUpdateAction.visibility = View.VISIBLE
+            tvUpdateAction.text = "Descargar V${info.version}"
+            return
+        }
         when (ReleaseDownloader.status(activity, downloadId)) {
             DownloadManager.STATUS_SUCCESSFUL -> {
-                tvUpdateStatus.text = "Actualización descargada. Tocá Instalar."
+                tvUpdateStatus.text = "Actualización descargada."
                 tvUpdateAction.text = "Instalar"
                 btnUpdateAction.visibility = View.VISIBLE
             }
             DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING -> {
-                tvUpdateStatus.text = "Descargando la última versión…"
+                tvUpdateStatus.text = "Descargando V${info.version}…"
                 tvUpdateAction.text = "Descargando…"
                 btnUpdateAction.visibility = View.VISIBLE
             }
-            DownloadManager.STATUS_FAILED -> {
+            DownloadManager.STATUS_FAILED, null -> {
+                clearDownload()
                 tvUpdateStatus.text = "La descarga no se completó. Reintentá."
-                tvUpdateAction.text = "Descargar última versión"
+                btnUpdateAction.visibility = View.VISIBLE
+                tvUpdateAction.text = "Descargar V${info.version}"
             }
             else -> Unit
         }
+    }
+
+    private fun clearDownload() {
+        downloadId = -1L
+        updatePrefs.edit()
+            .remove("downloadId")
+            .remove("downloadVersion")
+            .apply()
+        btnUpdateAction.visibility = View.GONE
     }
 
     private fun registerReceiver() {
@@ -249,7 +249,7 @@ class SettingsScreen(
                 if (id != downloadId) return
                 refreshDownload()
                 if (ReleaseDownloader.status(activity, downloadId) == DownloadManager.STATUS_SUCCESSFUL) {
-                    onMessage("Descarga completa. Tocá Instalar para actualizar PKG BRIDGE.")
+                    onMessage("Descarga completa. Tocá Instalar para actualizar PKG Bridge.")
                 }
             }
         }
@@ -281,7 +281,7 @@ class SettingsScreen(
     private fun showAbout() {
         showAppDialog(
             context = activity,
-            title = "Acerca de PKG BRIDGE",
+            title = "Acerca de PKG Bridge",
             messageLines = listOf(
                 "Versión ${versionName()}",
                 "Puente entre tu Android y tu PS4 para enviar archivos PKG por la red local.",
@@ -293,29 +293,14 @@ class SettingsScreen(
         )
     }
 
-    private fun showDeveloper() {
-        showAppDialog(
-            context = activity,
-            title = "Desarrollador",
-            messageLines = listOf(
-                "jonaaxsic",
-                "Código fuente y releases en github.com/jonaaxsic/PKG-BRIDGE."
-            ),
-            positiveLabel = "Abrir repositorio",
-            negativeLabel = "Cerrar",
-            onPositive = { onOpenUrl(REPOSITORY_URL) },
-            iconRes = R.drawable.ic_person
-        )
-    }
-
     private fun showCredits() {
         showAppDialog(
             context = activity,
             title = "Créditos",
             messageLines = listOf(
-                "SuperPSX: comunidad y catálogo de referencia.",
-                "GoldHEN y PayLoader: servidor que recibe los PKG en la PS4.",
-                "Comunidad PS4: pruebas y documentación del ecosistema."
+                "PKG Bridge fue creada por jonaaxsic.",
+                "Agradecimiento especial a SuperPSX por el catálogo y los enlaces de juegos de PS4.",
+                "GoldHEN y PayLoader hacen posible la recepción de los PKG en la consola."
             ),
             positiveLabel = "Cerrar",
             negativeLabel = null,
@@ -328,7 +313,7 @@ class SettingsScreen(
             context = activity,
             title = "Licencias",
             messageLines = listOf(
-                "PKG BRIDGE usa Android y la biblioteca estándar de Kotlin.",
+                "PKG Bridge usa Android y la biblioteca estándar de Kotlin.",
                 "JUnit 4 (Eclipse Public License 1.0) solo se usa en las pruebas; no se incluye en el APK.",
                 "rpi_payload.bin: origen y licencia sin verificar. Consulta docs/PAYLOAD-PROVENANCE.md en el repositorio."
             ),

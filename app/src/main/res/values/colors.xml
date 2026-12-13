@@ -31,11 +31,29 @@
     <color name="br_icon_dim">#5B6486</color>
     <color name="br_hint">#8B97BD</color>
     <color name="section_title">#8FB8FF</color>
-    <color name="glass_fill_top">#B3142A5C</color>
-    <color name="glass_fill_bottom">#B30A1535</color>
+
+    <!-- Superficies por función: el texto siempre va sobre una base con cuerpo. -->
+    <color name="surface_card_top">#F2142A5C</color>
+    <color name="surface_card_bottom">#F20A1535</color>
+    <color name="surface_field">#E6050C24</color>
+    <color name="surface_control_top">#E6142A5C</color>
+    <color name="surface_control_bottom">#E60A1535</color>
+    <color name="surface_control_pressed_top">#EB25427A</color>
+    <color name="surface_control_pressed_bottom">#EB1B3568</color>
+    <color name="surface_status_info">#EB0F1F4A</color>
+    <color name="surface_status_error">#EB2A0F18</color>
+    <color name="surface_status_ok">#EB0C2E26</color>
+    <color name="surface_pill">#CC061230</color>
+    <color name="surface_chip">#38FFFFFF</color>
+    <color name="scrim_bg">#4D020617</color>
+
+    <!-- Nombres históricos: alias para no tocar todas las referencias. -->
+    <color name="glass_fill_top">@color/surface_card_top</color>
+    <color name="glass_fill_bottom">@color/surface_card_bottom</color>
     <color name="glass_stroke">#804F8BFF</color>
     <color name="glass_stroke_glow">#CC5B9BFF</color>
-    <color name="field_fill">#8C050C24</color>
+    <color name="field_fill">@color/surface_field</color>
+
     <color name="btn_blue_top">#FF3D8BFF</color>
     <color name="btn_blue_bottom">#FF1D4FD8</color>
     <color name="btn_red_top">#FFFF3B4E</color>

@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Message
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.Log
 import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -207,10 +208,6 @@ class MainActivity : Activity() {
             activity = this,
             view = findViewById(R.id.screenSettings),
             prefs = prefs,
-            onOpenUrl = { url ->
-                settings?.close()
-                openBrowser(url)
-            },
             onMessage = { text -> showInfoBanner(text) }
         )
 
@@ -343,7 +340,7 @@ class MainActivity : Activity() {
                 color = getColor(R.color.off)
                 tvPill.text = "Desconectado"
                 tvIpLine.text = "Sin conexión"
-                tvLink.text = "Ingresa la IP del payload de la PS4."
+                tvLink.text = "Activa el PayLoader en GoldHEN antes de conectar."
                 tvConnect.text = "Conectar"
                 ivConnect.setImageResource(R.drawable.ic_plug)
                 btnConnect.setBackgroundResource(R.drawable.bg_btn_primary)
@@ -459,8 +456,8 @@ class MainActivity : Activity() {
             }
             statusBox.setBackgroundResource(bg)
             ivStatus.setColorFilter(getColor(tint))
-            // El banner inferior avisa lo importante sin perder el detalle del cuadro de estado.
-            if (tone != Tone.INFO) showBanner(text, tone)
+            // Un solo canal en el home: el cuadro de estado. El banner queda para el
+            // navegador y Configuración, donde no hay un panel fijo equivalente.
             browser?.note(text, tone == Tone.ERROR)
         }
     }
@@ -652,13 +649,14 @@ class MainActivity : Activity() {
                     }
                 }
             } catch (e: Exception) {
+                Log.w("PKG-BRIDGE", "No se pudo conectar con $target", e)
                 runOnUiThread {
                     if (gen == connGen) {
                         conn = Conn.OFF
                         render()
                         say(
-                            "No se pudo conectar con $target.\n${e.message ?: e.javaClass.simpleName}\n" +
-                                "Activa el PayLoader (puerto 9090) de GoldHEN y usa la IP del payload de esa consola.",
+                            "No se pudo conectar con $target.\n" +
+                                "Activa el PayLoader (puerto 9090) de GoldHEN y usa la IP de esa consola.",
                             Tone.ERROR
                         )
                     }
