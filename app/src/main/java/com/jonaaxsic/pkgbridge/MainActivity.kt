@@ -1044,6 +1044,18 @@ class MainActivity : Activity() {
             val p = try {
                 post(ip, "get_task_progress", JSONObject().put("task_id", taskId))
             } catch (e: Exception) {
+                if (isTaskGone(e)) {
+                    // La PS4 respondió y ya no conoce la tarea: se canceló en la consola.
+                    // Se libera el registro para poder reenviarla sin reiniciar la app.
+                    ConnState.markTask(key, TaskStatus.CANCELLED, taskId)
+                    ConnState.persist(this)
+                    say(
+                        "${pkg.id}\nLa PS4 ya no tiene esta descarga: se canceló en la consola. " +
+                            "Puedes enviarla otra vez.",
+                        Tone.INFO
+                    )
+                    return
+                }
                 if (direct) {
                     say(
                         "${pkg.id}\nLa PS4 sigue descargando sola. Vuelve a la misma red para ver el progreso.",
@@ -1123,9 +1135,26 @@ class MainActivity : Activity() {
                 }
             }
         } catch (e: Exception) {
-            TaskCheck(TaskState.ACTIVE, t.taskId, t.direct)
+            if (isTaskGone(e)) {
+                // La PS4 está viva y respondió "fail": esa tarea ya no existe (se canceló en
+                // la consola). Se marca CANCELLED y se permite reenviar; no es una duda de red.
+                ConnState.markTask(key, TaskStatus.CANCELLED, t.taskId)
+                ConnState.persist(this)
+                TaskCheck(TaskState.NONE)
+            } else {
+                // Duda de red: no se reenvía a ciegas para no duplicar el install.
+                TaskCheck(TaskState.ACTIVE, t.taskId, t.direct)
+            }
         }
     }
+
+    /**
+     * El payload responde `{"status":"fail","error":-1}` cuando la tarea ya no existe; `post`
+     * lo convierte en IllegalStateException con "rechazó la solicitud". Un timeout o una
+     * conexión caída se ven distinto y siguen contando como duda de red.
+     */
+    private fun isTaskGone(e: Exception): Boolean =
+        e is IllegalStateException && (e.message ?: "").contains("rechazó la solicitud")
 
     /** El payload responde en espanol cuando el PKG ya esta instalado o en cola. */
     private fun isAlreadyQueued(e: Exception): Boolean {
