@@ -2,7 +2,6 @@ package com.jonaaxsic.pkgbridge
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
@@ -1009,47 +1008,46 @@ class BrowserScreen(
     private fun homeConfigDialog() {
         if (closed || activity.isFinishing) return
         currentDialog?.dismiss()
-        val options = arrayOf(
+        val options = listOf(
             "Escribir una URL personalizada",
             "Usar Google",
             "Usar la página actual",
             "Restaurar SuperPSX"
         )
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle("Página de inicio")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> editHomeUrl()
-                    1 -> setHome(HomePagePolicy.GOOGLE_HOME)
-                    2 -> setHome(active?.docUrl)
-                    else -> setHome(HomePagePolicy.DEFAULT_HOME)
-                }
+        currentDialog = showAppListDialog(
+            context = activity,
+            title = "Página de inicio",
+            options = options,
+            iconRes = R.drawable.ic_br_home
+        ) { which ->
+            when (which) {
+                0 -> editHomeUrl()
+                1 -> setHome(HomePagePolicy.GOOGLE_HOME)
+                2 -> setHome(active?.docUrl)
+                else -> setHome(HomePagePolicy.DEFAULT_HOME)
             }
-            .setNegativeButton("Cancelar", null)
-            .create()
-        dialog.show()
-        currentDialog = dialog
+        }
     }
 
     private fun editHomeUrl() {
         if (closed || activity.isFinishing) return
         currentDialog?.dismiss()
-        val input = EditText(activity).apply {
-            setText(homeUrl())
-            setSelection(text.length)
-            setSingleLine(true)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setTextColor(activity.getColor(R.color.text_primary))
-            setHintTextColor(activity.getColor(R.color.br_hint))
-        }
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle("Página de inicio personalizada")
-            .setView(input)
-            .setPositiveButton("Guardar") { _, _ -> setHome(input.text.toString()) }
-            .setNegativeButton("Cancelar", null)
-            .create()
-        dialog.show()
-        currentDialog = dialog
+        currentDialog = showAppEditDialog(
+            context = activity,
+            title = "Página de inicio personalizada",
+            message = "Escribe la dirección que quieres abrir al iniciar el navegador.",
+            hint = "https://www.superpsx.com/",
+            initial = homeUrl(),
+            iconRes = R.drawable.ic_br_home,
+            validate = { raw ->
+                if (HomePagePolicy.normalize(raw) == null) {
+                    "URL no válida. Usa por ejemplo https://www.superpsx.com/"
+                } else {
+                    null
+                }
+            },
+            onSave = { value -> setHome(value) }
+        )
     }
 
     private fun setHome(raw: String?) {

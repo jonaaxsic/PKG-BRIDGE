@@ -2,10 +2,10 @@
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
     <gradient
         android:angle="270"
-        android:endColor="#F00A1428"
-        android:startColor="#F0141F3A" />
+        android:endColor="@color/glass_fill_bottom"
+        android:startColor="@color/glass_fill_top" />
     <corners android:radius="24dp" />
     <stroke
-        android:width="1dp"
-        android:color="#663A5A9A" />
+        android:width="1.5dp"
+        android:color="@color/glass_stroke_glow" />
 </shape>

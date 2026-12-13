@@ -30,4 +30,17 @@
     <color name="br_icon">#FFFFFF</color>
     <color name="br_icon_dim">#5B6486</color>
     <color name="br_hint">#8B97BD</color>
+    <color name="section_title">#8FB8FF</color>
+    <color name="glass_fill_top">#B3142A5C</color>
+    <color name="glass_fill_bottom">#B30A1535</color>
+    <color name="glass_stroke">#804F8BFF</color>
+    <color name="glass_stroke_glow">#CC5B9BFF</color>
+    <color name="field_fill">#8C050C24</color>
+    <color name="btn_blue_top">#FF3D8BFF</color>
+    <color name="btn_blue_bottom">#FF1D4FD8</color>
+    <color name="btn_red_top">#FFFF3B4E</color>
+    <color name="btn_red_bottom">#FFC8102E</color>
+    <color name="ok_glow">#FF22C55E</color>
+    <color name="divider">#33FFFFFF</color>
+    <color name="row_selected">#334D8BFF</color>
 </resources>

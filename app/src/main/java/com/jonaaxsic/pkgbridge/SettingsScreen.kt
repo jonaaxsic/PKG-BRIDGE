@@ -22,6 +22,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+private const val REPOSITORY_URL = "https://github.com/jonaaxsic/PKG-BRIDGE"
+
 /**
  * Pantalla de Configuracion superpuesta al home: pagina de inicio del navegador y
  * comprobacion/descarga/instalacion de la ultima release publicada en GitHub.
@@ -69,6 +71,10 @@ class SettingsScreen(
         view.findViewById<View>(R.id.btnSettingsBack).setOnClickListener { close() }
         view.findViewById<View>(R.id.rowHomePage).setOnClickListener { editHome() }
         view.findViewById<View>(R.id.rowUpdates).setOnClickListener { check(manual = true) }
+        view.findViewById<View>(R.id.rowAbout).setOnClickListener { showAbout() }
+        view.findViewById<View>(R.id.rowDeveloper).setOnClickListener { showDeveloper() }
+        view.findViewById<View>(R.id.rowCredits).setOnClickListener { showCredits() }
+        view.findViewById<View>(R.id.rowLicenses).setOnClickListener { showLicenses() }
         btnUpdateAction.setOnClickListener { primaryAction() }
         btnOpenRelease.setOnClickListener {
             onOpenUrl(release?.htmlUrl ?: UpdateChecker.RELEASES_URL)
@@ -268,6 +274,68 @@ class SettingsScreen(
         } catch (e: Exception) {
             // Ya estaba desregistrado.
         }
+    }
+
+    // ───────────────────────── Información ─────────────────────────
+
+    private fun showAbout() {
+        showAppDialog(
+            context = activity,
+            title = "Acerca de PKG BRIDGE",
+            messageLines = listOf(
+                "Versión ${versionName()}",
+                "Puente entre tu Android y tu PS4 para enviar archivos PKG por la red local.",
+                "El navegador integrado detecta los enlaces PKG y los envía al PayLoader de la consola."
+            ),
+            positiveLabel = "Cerrar",
+            negativeLabel = null,
+            iconRes = R.drawable.ic_info
+        )
+    }
+
+    private fun showDeveloper() {
+        showAppDialog(
+            context = activity,
+            title = "Desarrollador",
+            messageLines = listOf(
+                "jonaaxsic",
+                "Código fuente y releases en github.com/jonaaxsic/PKG-BRIDGE."
+            ),
+            positiveLabel = "Abrir repositorio",
+            negativeLabel = "Cerrar",
+            onPositive = { onOpenUrl(REPOSITORY_URL) },
+            iconRes = R.drawable.ic_person
+        )
+    }
+
+    private fun showCredits() {
+        showAppDialog(
+            context = activity,
+            title = "Créditos",
+            messageLines = listOf(
+                "SuperPSX: comunidad y catálogo de referencia.",
+                "GoldHEN y PayLoader: servidor que recibe los PKG en la PS4.",
+                "Comunidad PS4: pruebas y documentación del ecosistema."
+            ),
+            positiveLabel = "Cerrar",
+            negativeLabel = null,
+            iconRes = R.drawable.ic_heart
+        )
+    }
+
+    private fun showLicenses() {
+        showAppDialog(
+            context = activity,
+            title = "Licencias",
+            messageLines = listOf(
+                "PKG BRIDGE usa Android y la biblioteca estándar de Kotlin.",
+                "JUnit 4 (Eclipse Public License 1.0) solo se usa en las pruebas; no se incluye en el APK.",
+                "rpi_payload.bin: origen y licencia sin verificar. Consulta docs/PAYLOAD-PROVENANCE.md en el repositorio."
+            ),
+            positiveLabel = "Cerrar",
+            negativeLabel = null,
+            iconRes = R.drawable.ic_document
+        )
     }
 
     // ───────────────────────── Pagina de inicio ─────────────────────────

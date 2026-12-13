@@ -7,5 +7,27 @@
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="android:colorAccent">@color/accent</item>
         <item name="android:textColorHighlight">#663D8BFF</item>
+        <item name="android:dialogTheme">@style/AppDialog</item>
+        <item name="android:alertDialogTheme">@style/AppDialog</item>
+        <item name="android:listPopupWindowStyle">@style/AppListPopup</item>
+        <item name="android:popupMenuStyle">@style/AppListPopup</item>
+        <item name="android:textColorAlertDialogListItem">@color/text_primary</item>
+    </style>
+
+    <style name="AppDialog" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_dialog_glass</item>
+        <item name="android:windowMinWidthMajor">88%</item>
+        <item name="android:windowMinWidthMinor">88%</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorControlActivated">@color/accent</item>
+        <item name="android:colorControlNormal">@color/text_secondary</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="android:listDividerAlertDialog">@drawable/divider_glass</item>
+        <item name="android:backgroundDimAmount">0.6</item>
+    </style>
+
+    <style name="AppListPopup" parent="android:Widget.Material.ListPopupWindow">
+        <item name="android:popupBackground">@drawable/bg_dialog_glass</item>
     </style>
 </resources>

@@ -607,7 +607,7 @@ class MainActivity : Activity() {
                 bottom = insets.systemWindowInsetBottom
             }
             target.setPadding(left, top, right, bottom)
-            findViewById<View>(R.id.screenSettings)?.setPadding(left, top, right, bottom)
+            findViewById<View>(R.id.settingsContent)?.setPadding(left, top, right, bottom)
             (banner.layoutParams as? ViewGroup.MarginLayoutParams)?.let { params ->
                 params.bottomMargin = bottom + (16 * resources.displayMetrics.density).toInt()
                 banner.layoutParams = params

@@ -13,6 +13,7 @@
         android:orientation="horizontal">
 
         <ImageView
+            android:id="@+id/dhIcon"
             android:layout_width="28dp"
             android:layout_height="28dp"
             android:contentDescription="@null"
@@ -20,6 +21,7 @@
             android:tint="@color/accent" />
 
         <TextView
+            android:id="@+id/dhTitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="10dp"
@@ -31,6 +33,7 @@
     </LinearLayout>
 
     <TextView
+        android:id="@+id/dhMessage"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
