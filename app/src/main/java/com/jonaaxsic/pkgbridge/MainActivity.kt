@@ -360,7 +360,7 @@ class MainActivity : Activity() {
                 tvIpLine.text = "IP: $host"
                 tvLink.text = "Payload activo en el puerto 12800."
                 tvConnect.text = "Desconectar"
-                ivConnect.setImageResource(R.drawable.ic_close)
+                ivConnect.setImageResource(R.drawable.ic_power)
                 btnConnect.setBackgroundResource(R.drawable.bg_btn_danger)
             }
         }
@@ -511,6 +511,7 @@ class MainActivity : Activity() {
         if (System.currentTimeMillis() - last < 24 * 60 * 60 * 1000L) return
         Thread {
             val info = UpdateChecker.fetch() ?: return@Thread
+            UpdateCenter.store(info)
             p.edit()
                 .putLong("lastCheck", System.currentTimeMillis())
                 .putString("latestVersion", info.version)

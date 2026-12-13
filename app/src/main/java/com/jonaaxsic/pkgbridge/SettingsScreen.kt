@@ -16,6 +16,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.ProgressBar
 import android.widget.TextView
 
 /**
@@ -36,12 +37,22 @@ class SettingsScreen(
     private lateinit var tvUpdateStatus: TextView
     private lateinit var btnUpdateAction: View
     private lateinit var tvUpdateAction: TextView
+    private lateinit var pbUpdateDownload: ProgressBar
     private lateinit var tvAboutVersion: TextView
 
     private var release: ReleaseInfo? = null
     private var checking = false
+    private var checkFailed = false
     private var downloadId = -1L
+    private var autoInstallFor = -1L
     private var receiver: BroadcastReceiver? = null
+
+    private val progressTick = object : Runnable {
+        override fun run() {
+            if (!isOpen) return
+            refreshDownload()
+        }
+    }
 
     val isOpen: Boolean get() = view.visibility == View.VISIBLE
 
@@ -50,6 +61,7 @@ class SettingsScreen(
         tvUpdateStatus = view.findViewById(R.id.tvUpdateStatus)
         btnUpdateAction = view.findViewById(R.id.btnUpdateAction)
         tvUpdateAction = view.findViewById(R.id.tvUpdateAction)
+        pbUpdateDownload = view.findViewById(R.id.pbUpdateDownload)
         tvAboutVersion = view.findViewById(R.id.tvAboutVersion)
 
         view.findViewById<View>(R.id.btnSettingsBack).setOnClickListener { close() }
@@ -64,6 +76,7 @@ class SettingsScreen(
         refreshHome()
 
         downloadId = updatePrefs.getLong("downloadId", -1L)
+        autoInstallFor = updatePrefs.getLong("autoInstallFor", -1L)
         val downloadedVersion = updatePrefs.getString("downloadVersion", null)
         if (!UpdateChecker.shouldKeepDownload(versionName(), downloadedVersion)) {
             // Descarga vieja o de una version ya instalada: no debe quedar un "Instalar" fantasma.
@@ -78,16 +91,31 @@ class SettingsScreen(
         view.alpha = 0f
         view.animate().alpha(1f).setDuration(170).start()
         refreshHome()
-        refreshDownload()
-        if (release == null && !checking) check(manual = false)
+
+        // El chequeo silencioso del inicio deja el resultado en UpdateCenter: se reutiliza sin
+        // repetir la consulta. Si no hay cache, se comprueba ahora con el pie bloqueado.
+        val cached = UpdateCenter.cached()
+        if (cached != null && release == null) release = cached
+        val info = release
+        if (info != null) {
+            syncDownloadWith(info)
+            renderRelease(info)
+        } else if (!checking) {
+            check(manual = false)
+        } else {
+            tvUpdateStatus.text = "Buscando actualizaciones…"
+            setAction("Comprobando…", false)
+        }
     }
 
     fun close() {
         view.visibility = View.GONE
+        stopProgress()
     }
 
     fun destroy() {
         unregisterReceiver()
+        stopProgress()
     }
 
     private fun versionName(): String =
@@ -106,16 +134,30 @@ class SettingsScreen(
     private fun check(manual: Boolean) {
         if (checking) return
         checking = true
+        checkFailed = false
         tvUpdateStatus.text = "Buscando actualizaciones…"
+        setAction("Comprobando…", false)
+        pbUpdateDownload.visibility = View.GONE
+        stopProgress()
         Thread {
             val result = UpdateChecker.fetch()
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 checking = false
                 if (result == null) {
-                    tvUpdateStatus.text = "No se pudo consultar. Revisá tu conexión."
+                    checkFailed = true
+                    val known = release
+                    if (known != null) {
+                        tvUpdateStatus.text = "No se pudo comprobar. Mostrando el último resultado."
+                        refreshDownload()
+                    } else {
+                        tvUpdateStatus.text = "No se pudo consultar. Revisá tu conexión."
+                        setAction("Reintentar", true)
+                        pbUpdateDownload.visibility = View.GONE
+                    }
                     if (manual) onMessage("No se pudo consultar la última versión. Probá de nuevo.")
                 } else {
+                    UpdateCenter.store(result)
                     release = result
                     updatePrefs.edit()
                         .putLong("lastCheck", System.currentTimeMillis())
@@ -137,25 +179,30 @@ class SettingsScreen(
     private fun renderRelease(info: ReleaseInfo) {
         val current = versionName()
         val newer = UpdateChecker.isNewer(info.version, current)
-        tvUpdateStatus.text = if (newer) {
-            "Nueva versión ${info.version} disponible"
-        } else {
-            "Estás al día (V$current)"
-        }
+        val offer = UpdateChecker.shouldOfferUpdate(current, info.version, info.apkUrl != null)
 
-        // Sin version nueva (o sin APK) no hay boton: no queda una card de actualizacion vacia.
-        if (!UpdateChecker.shouldOfferUpdate(current, info.version, info.apkUrl != null)) {
-            btnUpdateAction.visibility = View.GONE
+        // Sin version nueva (o sin APK) el pie queda deshabilitado, nunca oculto.
+        if (!offer) {
+            tvUpdateStatus.text = if (newer) {
+                "Nueva versión ${info.version} sin APK disponible"
+            } else {
+                "Estás al día (V$current)"
+            }
             clearDownload()
+            setAction(if (newer) "Sin APK disponible" else "Estás al día", false)
             return
         }
-        btnUpdateAction.visibility = View.VISIBLE
-        tvUpdateAction.text = "Descargar V${info.version}"
+        tvUpdateStatus.text = "Nueva versión ${info.version} disponible"
+        setAction("Descargar V${info.version}", true)
         refreshDownload()
     }
 
     private fun primaryAction() {
-        val info = release ?: return
+        val info = release
+        if (info == null) {
+            if (checkFailed) check(manual = true)
+            return
+        }
         val current = versionName()
         if (!UpdateChecker.shouldOfferUpdate(current, info.version, info.apkUrl != null)) return
 
@@ -165,7 +212,7 @@ class SettingsScreen(
                 return
             }
             DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING -> {
-                onMessage("La descarga ya está en curso. Revisá la notificación.")
+                onMessage("La descarga ya está en curso.")
                 return
             }
             DownloadManager.STATUS_FAILED -> clearDownload()
@@ -183,61 +230,116 @@ class SettingsScreen(
             .putString("downloadVersion", info.version)
             .apply()
         tvUpdateStatus.text = "Descargando V${info.version}…"
-        tvUpdateAction.text = "Descargando…"
-        onMessage("Descarga iniciada. Al terminar, tocá Instalar en Configuración.")
+        setAction("Descargando…", false)
+        pbUpdateDownload.visibility = View.VISIBLE
+        pbUpdateDownload.progress = 0
+        scheduleProgress()
+        onMessage("Descargando la actualización dentro de la app.")
         registerReceiver()
     }
 
     private fun install() {
         if (!ReleaseDownloader.canInstall(activity)) {
-            onMessage("Habilitá \"Instalar apps desconocidas\" para PKG BRIDGE y volvé a tocar Instalar.")
+            tvUpdateAction.text = "Permitir instalación"
+            onMessage("Habilitá \"Instalar apps desconocidas\" para PKG BRIDGE y volvé a tocar el botón.")
             ReleaseDownloader.openInstallPermission(activity)
             return
         }
         if (!ReleaseDownloader.install(activity, downloadId)) {
             onMessage("No se pudo abrir el instalador. Buscá el APK en Descargas.")
+        } else {
+            tvUpdateStatus.text = "Abriendo el instalador…"
+        }
+    }
+
+    /** Abre el instalador automaticamente una sola vez por descarga, si hay permiso. */
+    private fun autoInstallIfPossible() {
+        if (downloadId <= 0 || autoInstallFor == downloadId) return
+        if (!ReleaseDownloader.canInstall(activity)) {
+            tvUpdateStatus.text = "Descarga completa. Permití instalar apps desconocidas."
+            onMessage("Descarga completa. Habilitá \"Instalar apps desconocidas\" para actualizar.")
+            return
+        }
+        if (ReleaseDownloader.install(activity, downloadId)) {
+            autoInstallFor = downloadId
+            updatePrefs.edit().putLong("autoInstallFor", downloadId).apply()
+            tvUpdateStatus.text = "Descarga completa. Abriendo el instalador…"
         }
     }
 
     private fun refreshDownload() {
-        val info = release ?: return
+        val info = release
+        if (info == null) {
+            if (!checking) setAction(if (checkFailed) "Reintentar" else "Comprobando…", checkFailed)
+            pbUpdateDownload.visibility = View.GONE
+            return
+        }
         if (!UpdateChecker.shouldOfferUpdate(versionName(), info.version, info.apkUrl != null)) {
-            btnUpdateAction.visibility = View.GONE
+            setAction("Estás al día", false)
+            pbUpdateDownload.visibility = View.GONE
+            stopProgress()
             return
         }
         if (downloadId <= 0) {
-            btnUpdateAction.visibility = View.VISIBLE
-            tvUpdateAction.text = "Descargar V${info.version}"
+            setAction("Descargar V${info.version}", true)
+            pbUpdateDownload.visibility = View.GONE
+            stopProgress()
             return
         }
         when (ReleaseDownloader.status(activity, downloadId)) {
             DownloadManager.STATUS_SUCCESSFUL -> {
                 tvUpdateStatus.text = "Actualización descargada."
-                tvUpdateAction.text = "Instalar"
-                btnUpdateAction.visibility = View.VISIBLE
+                pbUpdateDownload.visibility = View.GONE
+                pbUpdateDownload.progress = 100
+                stopProgress()
+                setAction(
+                    if (ReleaseDownloader.canInstall(activity)) "Instalar" else "Permitir instalación",
+                    true
+                )
+                autoInstallIfPossible()
             }
             DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING -> {
-                tvUpdateStatus.text = "Descargando V${info.version}…"
-                tvUpdateAction.text = "Descargando…"
-                btnUpdateAction.visibility = View.VISIBLE
+                val pct = ReleaseDownloader.progress(activity, downloadId) ?: 0
+                pbUpdateDownload.visibility = View.VISIBLE
+                pbUpdateDownload.progress = pct
+                tvUpdateStatus.text = "Descargando V${info.version}… $pct %"
+                setAction("Descargando… $pct %", false)
+                scheduleProgress()
             }
             DownloadManager.STATUS_FAILED, null -> {
                 clearDownload()
-                tvUpdateStatus.text = "La descarga no se completó. Reintentá."
-                btnUpdateAction.visibility = View.VISIBLE
-                tvUpdateAction.text = "Descargar V${info.version}"
+                tvUpdateStatus.text = "La descarga no se completó."
+                setAction("Reintentar", true)
             }
             else -> Unit
         }
     }
 
+    private fun setAction(label: String, enabled: Boolean) {
+        tvUpdateAction.text = label
+        btnUpdateAction.isEnabled = enabled
+        btnUpdateAction.alpha = if (enabled) 1f else 0.6f
+    }
+
+    private fun scheduleProgress() {
+        stopProgress()
+        if (isOpen) view.postDelayed(progressTick, 700)
+    }
+
+    private fun stopProgress() {
+        view.removeCallbacks(progressTick)
+    }
+
     private fun clearDownload() {
         downloadId = -1L
+        autoInstallFor = -1L
         updatePrefs.edit()
             .remove("downloadId")
             .remove("downloadVersion")
+            .remove("autoInstallFor")
             .apply()
-        btnUpdateAction.visibility = View.GONE
+        stopProgress()
+        pbUpdateDownload.visibility = View.GONE
     }
 
     private fun registerReceiver() {
@@ -249,7 +351,7 @@ class SettingsScreen(
                 if (id != downloadId) return
                 refreshDownload()
                 if (ReleaseDownloader.status(activity, downloadId) == DownloadManager.STATUS_SUCCESSFUL) {
-                    onMessage("Descarga completa. Tocá Instalar para actualizar PKG Bridge.")
+                    autoInstallIfPossible()
                 }
             }
         }

@@ -1,5 +1,6 @@
 package com.jonaaxsic.pkgbridge
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,5 +35,14 @@ class UpdateCheckerTest {
     fun `versions compare numerically by segment`() {
         assertTrue(UpdateChecker.isNewer("1.0.10", "1.0.9"))
         assertFalse(UpdateChecker.isNewer("1.0.3", "1.0.3"))
+    }
+
+    @Test
+    fun `download progress is a bounded percentage`() {
+        assertEquals(0, ReleaseDownloader.progressPercent(0, 0))
+        assertEquals(0, ReleaseDownloader.progressPercent(10, 0))
+        assertEquals(50, ReleaseDownloader.progressPercent(50, 100))
+        assertEquals(100, ReleaseDownloader.progressPercent(100, 100))
+        assertEquals(100, ReleaseDownloader.progressPercent(150, 100))
     }
 }

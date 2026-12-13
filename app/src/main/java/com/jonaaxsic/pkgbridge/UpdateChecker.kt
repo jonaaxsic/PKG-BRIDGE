@@ -161,6 +161,32 @@ object ReleaseDownloader {
         }
     }
 
+    /** Porcentaje 0..100 de una descarga; 0 mientras no se conozca el tamano total. */
+    fun progressPercent(done: Long, total: Long): Int {
+        if (total <= 0L || done <= 0L) return 0
+        val pct = done * 100.0 / total
+        return pct.toInt().coerceIn(0, 100)
+    }
+
+    /** Progreso actual del DownloadManager, o null si la descarga no existe. */
+    fun progress(context: Context, id: Long): Int? {
+        if (id <= 0) return null
+        return try {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
+                if (c != null && c.moveToFirst()) {
+                    val done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                    val total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                    progressPercent(done, total)
+                } else {
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun install(context: Context, id: Long): Boolean {
         return try {
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
