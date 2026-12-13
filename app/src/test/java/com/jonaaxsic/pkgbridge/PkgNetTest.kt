@@ -78,8 +78,8 @@ class PkgNetTest {
 
     @Test
     fun `inspect validates a real pkg and keeps referer and ua`() {
-        val header = pkgHeader(id = "CUSA34386", type = 30, patch = true)
-        server.handler = { Res(206, mapOf("Content-Range" to "bytes 0-127/987654321"), header) }
+        val header = pkgHeader(id = "CUSA34386", type = 30, patch = true, declaredSize = 987654321L)
+        server.handler = { Res(206, mapOf("Content-Range" to "bytes 0-1079/987654321"), header) }
 
         val pkg = PkgNet.inspect(
             "${server.base}/download",
@@ -91,12 +91,13 @@ class PkgNetTest {
         // Referer ni cookies (probeDirect) para decidir el modo que se le avisa al usuario.
         val request = server.requests.first()
         assertEquals("/download", request.path)
-        assertEquals("bytes=0-127", request.headers["range"])
+        assertEquals("bytes=0-1079", request.headers["range"])
         assertEquals("https://mocha.my/share/QaFE15", request.headers["referer"])
         assertEquals("CUSA34386", pkg.id)
         assertEquals(987654321L, pkg.size)
         assertEquals("PS4DP", pkg.type)
         assertTrue(pkg.patch)
+        assertEquals(987654321L, pkg.headerSize)
         assertEquals("https://mocha.my/share/QaFE15", pkg.referer)
         assertEquals("PkgBridge/1.0", pkg.ua)
         assertEquals("${server.base}/download", pkg.origin)
@@ -104,10 +105,23 @@ class PkgNetTest {
     }
 
     @Test
+    fun `inspect reads the package size declared in the header`() {
+        // El tamano real del PKG viaja big-endian en 0x430. Con el se detecta un enlace
+        // truncado antes de que la PS4 falle con CE-32918-3.
+        val header = pkgHeader("CUSA34386", 0, false, declaredSize = 43523964928L)
+        server.handler = { Res(206, mapOf("Content-Range" to "bytes 0-1079/2000"), header) }
+
+        val pkg = PkgNet.inspect("${server.base}/truncado", null, "UA") { null }
+
+        assertEquals(2000L, pkg.size)
+        assertEquals(43523964928L, pkg.headerSize)
+    }
+
+    @Test
     fun `inspect maps every package type`() {
         val types = mapOf(27 to "PS4AC", 28 to "PS4AL", 30 to "PS4DP", 0 to "PS4GD")
         types.forEach { (raw, expected) ->
-            server.handler = { Res(206, mapOf("Content-Range" to "bytes 0-127/1000"), pkgHeader("CUSA0000$raw", raw, false)) }
+            server.handler = { Res(206, mapOf("Content-Range" to "bytes 0-1079/1000"), pkgHeader("CUSA0000$raw", raw, false)) }
             val pkg = PkgNet.inspect("${server.base}/type-$raw", null, "UA") { null }
             assertEquals(expected, pkg.type)
         }
@@ -126,7 +140,7 @@ class PkgNetTest {
 
     @Test
     fun `inspect rejects a body that is not a pkg`() {
-        server.handler = { Res(206, mapOf("Content-Range" to "bytes 0-127/1000"), ByteArray(128)) }
+        server.handler = { Res(206, mapOf("Content-Range" to "bytes 0-1079/1000"), ByteArray(1080)) }
 
         assertThrows(IllegalStateException::class.java) {
             PkgNet.inspect("${server.base}/fake", null, "UA") { null }
@@ -271,7 +285,7 @@ class PkgNetTest {
         // Como AkiraBox: sin Referer del propio sitio responde 403 text/plain; con el, sirve el PKG.
         server.handler = { req ->
             if (req.headers["referer"] == PkgNet.originReferer("${server.base}/x.pkg")) {
-                Res(206, mapOf("Content-Range" to "bytes 0-127/1000"), pkgHeader("CUSA00027", 27, false))
+                Res(206, mapOf("Content-Range" to "bytes 0-1079/1000"), pkgHeader("CUSA00027", 27, false))
             } else {
                 Res(403, mapOf("Content-Type" to "text/plain"), "Access denied".toByteArray())
             }
@@ -324,9 +338,14 @@ class PkgNetTest {
         )
     }
 
-    /** Cabecera PKG sintetica con el mismo layout que lee `inspect()`: magic, id, tipo y patch. */
-    private fun pkgHeader(id: String, type: Int, patch: Boolean): ByteArray {
-        val bytes = ByteArray(128)
+    /** Cabecera PKG sintetica con el mismo layout que lee `inspect()`: magic, id, tipo, patch y tamano declarado. */
+    private fun pkgHeader(
+        id: String,
+        type: Int,
+        patch: Boolean,
+        declaredSize: Long = 0L
+    ): ByteArray {
+        val bytes = ByteArray(1080)
         bytes[0] = 0x7F
         bytes[1] = 'C'.code.toByte()
         bytes[2] = 'N'.code.toByte()
@@ -336,6 +355,7 @@ class PkgNetTest {
         val bb = ByteBuffer.wrap(bytes)
         bb.putInt(116, type)
         bb.putInt(120, if (patch) 0x60100000 else 0)
+        bb.putLong(0x430, declaredSize)
         return bytes
     }
 

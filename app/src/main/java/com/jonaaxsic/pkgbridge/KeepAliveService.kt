@@ -31,15 +31,31 @@ class KeepAliveService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
         running = true
         worker = Thread {
+            var failures = 0
+            var lastRelay = false
             while (running) {
                 val host = ConnState.host
+                val relay = ConnState.relaySession?.active == true
+                if (relay != lastRelay) {
+                    lastRelay = relay
+                    startForeground(NOTIFICATION_ID, buildNotification())
+                }
                 if (host.isNotEmpty() && ConnState.conn == Conn.ON) {
-                    if (!Console.isOpen(host, 12800)) {
-                        try {
-                            Console.loadPayload(this, host)
-                        } catch (e: Exception) {
-                            // La consola no responde: se reintenta en el proximo ciclo.
+                    // Dos fallos seguidos con un timeout mas largo: un pico de latencia no
+                    // debe reenviar el payload. Y nunca se reenvia durante un Relay activo:
+                    // reiniciar el payload en plena descarga corta la transferencia.
+                    if (!Console.isOpen(host, 12800, timeoutMs = 3000)) {
+                        failures += 1
+                        if (!relay && failures >= 2) {
+                            try {
+                                Console.loadPayload(this, host)
+                                failures = 0
+                            } catch (e: Exception) {
+                                // La consola no responde: se reintenta en el proximo ciclo.
+                            }
                         }
+                    } else {
+                        failures = 0
                     }
                 }
                 try {
@@ -51,7 +67,10 @@ class KeepAliveService : Service() {
         }.apply { isDaemon = true; start() }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTIFICATION_ID, buildNotification())
+        return START_STICKY
+    }
 
     override fun onDestroy() {
         running = false
@@ -68,11 +87,16 @@ class KeepAliveService : Service() {
             ch.setShowBadge(false)
             nm.createNotificationChannel(ch)
         }
+        val text = if (ConnState.relaySession?.active == true) {
+            "Transfiriendo por Relay a ${ConnState.host}."
+        } else {
+            "Conectado con ${ConnState.host}. La descarga sigue en la consola."
+        }
         return if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_ps4icon)
                 .setContentTitle("PKG BRIDGE")
-                .setContentText("Conectado con ${ConnState.host}. La descarga sigue en la consola.")
+                .setContentText(text)
                 .setOngoing(true)
                 .setShowWhen(false)
                 .build()
@@ -81,7 +105,7 @@ class KeepAliveService : Service() {
             Notification.Builder(this)
                 .setSmallIcon(R.drawable.ic_ps4icon)
                 .setContentTitle("PKG BRIDGE")
-                .setContentText("Conectado con ${ConnState.host}. La descarga sigue en la consola.")
+                .setContentText(text)
                 .setOngoing(true)
                 .setShowWhen(false)
                 .build()

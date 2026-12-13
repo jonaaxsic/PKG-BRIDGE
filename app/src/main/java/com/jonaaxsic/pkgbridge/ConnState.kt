@@ -1,7 +1,6 @@
 package com.jonaaxsic.pkgbridge
 
 import android.content.Context
-import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -24,7 +23,7 @@ object ConnState {
 
     @Volatile var conn: Conn = Conn.OFF
     @Volatile var host: String = ""
-    @Volatile var relay: ServerSocket? = null
+    @Volatile var relaySession: RelayServer? = null
     @Volatile var resolved: Pkg? = null
 
     /** Última URL escrita en el formulario, para restaurarla al volver. */
@@ -125,7 +124,7 @@ object ConnState {
     fun clear() {
         conn = Conn.OFF
         host = ""
-        relay?.close()
-        relay = null
+        relaySession?.stop()
+        relaySession = null
     }
 }

@@ -55,7 +55,8 @@ class Pkg(
     val patch: Boolean,
     val referer: String? = null,  // pagina real que entrego la descarga (MoCha, etc.)
     val ua: String? = null,       // User-Agent con el que se capturo el enlace
-    var mode: TransferMode = TransferMode.RELAY  // modo real que se avisa al usuario
+    var mode: TransferMode = TransferMode.RELAY,  // modo real que se avisa al usuario
+    val headerSize: Long? = null  // tamano declarado en la cabecera PKG (0x430), si se pudo leer
 )
 
 class NeedsBrowser : Exception()
@@ -129,9 +130,6 @@ class MainActivity : Activity() {
         get() = ConnState.host
         set(v) { ConnState.host = v }
     private var sending = false
-    private var relay: ServerSocket?
-        get() = ConnState.relay
-        set(v) { ConnState.relay = v }
     private var web: WebView? = null
     private val popups = mutableListOf<WebView>()   // pestañas de anuncios (ocultas)
     @Volatile private var referer: String? = null   // página desde la que se capturó la descarga
@@ -550,10 +548,12 @@ class MainActivity : Activity() {
             lastStatsDone = done
             lastStatsAt = now
             val totalText = if (total > 0) "${total / mb} MB" else "— MB"
+            val reconnections = ConnState.relaySession?.reconnections ?: 0
+            val suffix = if (reconnections > 0) " · $reconnections reconex." else ""
             tvProgressDetail.text = if (speed > 0) {
-                "${done / mb} MB / $totalText · ${speed / mb} MB/s"
+                "${done / mb} MB / $totalText · ${speed / mb} MB/s$suffix"
             } else {
-                "${done / mb} MB / $totalText"
+                "${done / mb} MB / $totalText$suffix"
             }
         }
     }
@@ -685,8 +685,7 @@ class MainActivity : Activity() {
         run += 1
         autoSend = false
         KeepAliveService.stop(this)
-        relay?.close()
-        relay = null
+        ConnState.relaySession?.stop()
         ConnState.clear()
         ConnState.persist(this)
         sending = false
@@ -748,16 +747,25 @@ class MainActivity : Activity() {
                     showMode(pkg)
                     refreshSend()
                     val mb = pkg.size / 1048576
+                    val declared = pkg.headerSize
+                    val warning = if (declared != null && declared > 0 && declared != pkg.size) {
+                        "\nAviso: el PKG declara ${declared / 1048576} MB y el servidor entrega " +
+                            "$mb MB. Revisa que el enlace sea el archivo completo."
+                    } else {
+                        ""
+                    }
                     if (autoSend && conn == Conn.ON) {
                         autoSend = false
+                        if (warning.isNotEmpty()) say("${pkg.id}$warning", Tone.INFO)
                         send()
                     } else {
                         autoSend = false
                         say(
                             "Enlace listo: ${pkg.id} ($mb MB)\n" +
                                 PkgNet.modeNotice(pkg.mode) + "\n" +
-                                (if (conn == Conn.ON) "Toca Enviar a PS4." else "Conecta con la PS4 y toca Enviar a PS4."),
-                            Tone.OK
+                                (if (conn == Conn.ON) "Toca Enviar a PS4." else "Conecta con la PS4 y toca Enviar a PS4.") +
+                                warning,
+                            if (warning.isEmpty()) Tone.OK else Tone.INFO
                         )
                     }
                 }
@@ -896,8 +904,7 @@ class MainActivity : Activity() {
                     )
                 }
                 val urlToSend = if (direct) {
-                    relay?.close()
-                    relay = null
+                    ConnState.relaySession?.stop()
                     // La consola exige que la URL termine en .pkg (CE-32942): se entrega la
                     // URL directa con el fragmento que la deja terminada en .pkg.
                     PkgNet.ps4DirectUrl(pkg.url)
@@ -1039,6 +1046,7 @@ class MainActivity : Activity() {
     private fun watch(ip: String, taskId: Int, pkg: Pkg, mine: Int, key: String, direct: Boolean) {
         var completed = false
         var sawProgress = false
+        var sizeWarned = false
         while (mine == run && !isDestroyed) {
             Thread.sleep(3000)
             val p = try {
@@ -1047,6 +1055,7 @@ class MainActivity : Activity() {
                 if (isTaskGone(e)) {
                     // La PS4 respondió y ya no conoce la tarea: se canceló en la consola.
                     // Se libera el registro para poder reenviarla sin reiniciar la app.
+                    ConnState.relaySession?.stop()
                     ConnState.markTask(key, TaskStatus.CANCELLED, taskId)
                     ConnState.persist(this)
                     say(
@@ -1071,6 +1080,7 @@ class MainActivity : Activity() {
                 return
             }
             if (p.optLong("error") != 0L) {
+                ConnState.relaySession?.stop()
                 ConnState.markTask(key, TaskStatus.FAILED, taskId)
                 ConnState.persist(this)
                 say("La PS4 informa el error ${p.optLong("error")} en ${pkg.id}. Revisa la consola.", Tone.ERROR)
@@ -1078,6 +1088,15 @@ class MainActivity : Activity() {
             }
             val total = p.optLong("length_total")
             val done = p.optLong("transferred_total")
+            if (!sizeWarned && total > 0 && pkg.size > 0 && total != pkg.size) {
+                sizeWarned = true
+                say(
+                    "${pkg.id}\nLa PS4 informa ${total / 1048576} MB y el enlace declara " +
+                        "${pkg.size / 1048576} MB. Si el PKG no instala, revisa que el enlace " +
+                        "sea el archivo completo.",
+                    Tone.INFO
+                )
+            }
             if (!sawProgress && done > 0 && (total <= 0 || done < total)) {
                 sawProgress = true
                 ConnState.markTask(key, TaskStatus.DOWNLOADING, taskId)
@@ -1098,6 +1117,7 @@ class MainActivity : Activity() {
             }
         }
         if (completed) {
+            ConnState.relaySession?.stop()
             ConnState.markTask(key, TaskStatus.COMPLETED, taskId)
             ConnState.persist(this)
             advanceQueue(pkg.origin)
@@ -1164,134 +1184,30 @@ class MainActivity : Activity() {
 
     // ───────────────────────── Modo puente (relay) ─────────────────────────
 
-    /** Abre un servidor local y devuelve la URL con la que la PS4 descargará a través del celular. */
+    /**
+     * Abre el servidor del modo Relay y devuelve la URL con la que la PS4 descargará a través
+     * del celular. El servidor no pertenece a la Activity: sobrevive a su destrucción y solo se
+     * apaga al terminar la tarea, cancelar o desconectar.
+     */
     private fun startRelay(pkg: Pkg, ps4: String): String {
-        relay?.close()
-        // Se enlaza solo a la interfaz que usa el telefono para llegar a la PS4: la consola
-        // debe entrar por esa misma ruta. El token aleatorio y la IP esperada cierran el acceso.
-        val local = Socket().use { s ->
-            s.connect(InetSocketAddress(ps4, 12800), 3000)
-            s.localAddress
-        }
-        val token = RelayGuard.newToken()
-        val server = ServerSocket(0, 4, local)
-        relay = server
-        val slots = Semaphore(2)
-        Thread {
-            while (!server.isClosed) {
+        ConnState.relaySession?.stop()
+        val server = RelayServer(
+            context = applicationContext,
+            pkg = pkg,
+            ps4 = ps4,
+            fallbackUa = ua,
+            cookies = { link ->
                 try {
-                    val client = server.accept()
-                    if (!slots.tryAcquire()) {
-                        client.close()
-                        continue
-                    }
-                    Thread {
-                        try {
-                            serve(client, pkg, ps4, token)
-                        } finally {
-                            slots.release()
-                        }
-                    }.start()
+                    CookieManager.getInstance().getCookie(link)
                 } catch (e: Exception) {
-                    break
+                    null
                 }
             }
-        }.start()
-        return "http://${local.hostAddress}:${server.localPort}${RelayGuard.pathFor(token)}"
-    }
-
-    private fun header(out: OutputStream, status: String, length: Long, extra: String = "") {
-        val text = "HTTP/1.1 $status\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n" +
-            "Content-Length: $length\r\n${extra}Connection: close\r\n\r\n"
-        out.write(text.toByteArray(Charsets.UTF_8))
-    }
-
-    /** Atiende una petición de la PS4 reenviando los bytes desde el enlace original, sin guardar nada. */
-    private fun serve(client: Socket, pkg: Pkg, expectedIp: String, token: String) {
-        var upstream: HttpURLConnection? = null
-        try {
-            client.use { s ->
-                s.soTimeout = 15_000
-                val reader = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
-                val first = reader.readLine() ?: return
-                var range: String? = null
-                var headers = 0
-                while (headers < 40) {
-                    val line = reader.readLine() ?: break
-                    if (line.isEmpty()) break
-                    headers += 1
-                    if (line.startsWith("Range:", ignoreCase = true)) {
-                        range = line.substringAfter(':').trim()
-                    }
-                }
-                // Solo la PS4 esperada y con el path exacto del token de esta transferencia.
-                if (!RelayGuard.accepts(first, client.inetAddress.hostAddress, expectedIp, token)) {
-                    header(s.getOutputStream(), "403 Forbidden", 0)
-                    return
-                }
-                val out = s.getOutputStream()
-                if (first.startsWith("HEAD")) {
-                    header(out, "200 OK", pkg.size)
-                    return
-                }
-                var c = open(pkg.url, range, pkg.referer, pkg.ua ?: ua)
-                upstream = c
-                var code = c.responseCode
-                if ((code != 200 && code != 206 || isChallenge(c, code)) && pkg.origin != pkg.url) {
-                    // El enlace resuelto pudo caducar: se vuelve a resolver desde el original
-                    c.disconnect()
-                    c = open(pkg.origin, range, pkg.referer, pkg.ua ?: ua)
-                    upstream = c
-                    code = c.responseCode
-                }
-                val type = c.contentType
-                val html = type != null && type.startsWith("text/html")
-                if ((code == 200 || code == 206) && !html) {
-                    if (range != null && code == 200) {
-                        // El servidor ignora Range: se emula saltando bytes
-                        val m = Regex("bytes=(\\d*)-(\\d*)").find(range)
-                        val a = m?.groupValues?.get(1)?.toLongOrNull()
-                        val b = m?.groupValues?.get(2)?.toLongOrNull()
-                        val start = if (a != null) a else pkg.size - (b ?: pkg.size)
-                        val end = if (a != null) minOf(b ?: (pkg.size - 1), pkg.size - 1) else pkg.size - 1
-                        val input = c.inputStream
-                        var left = start
-                        while (left > 0) {
-                            val n = input.skip(left)
-                            if (n <= 0) break
-                            left -= n
-                        }
-                        val len = end - start + 1
-                        header(out, "206 Partial Content", len, "Content-Range: bytes $start-$end/${pkg.size}\r\n")
-                        val buf = ByteArray(65536)
-                        var remaining = len
-                        while (remaining > 0) {
-                            val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            remaining -= n
-                        }
-                    } else {
-                        val contentRange = c.getHeaderField("Content-Range")
-                        val length = c.getHeaderField("Content-Length")?.toLongOrNull() ?: pkg.size
-                        header(
-                            out,
-                            if (code == 206) "206 Partial Content" else "200 OK",
-                            length,
-                            if (contentRange != null) "Content-Range: $contentRange\r\n" else ""
-                        )
-                        c.inputStream.copyTo(out, 65536)
-                    }
-                } else {
-                    say("El servidor del enlace rechazó la descarga ($code).", Tone.ERROR)
-                    header(out, "502 Bad Gateway", 0)
-                }
-            }
-        } catch (e: Exception) {
-            // La PS4 puede cerrar la conexión en cualquier momento; no es un error
-        } finally {
-            upstream?.disconnect()
-        }
+        )
+        server.observer = { text, error -> say(text, if (error) Tone.ERROR else Tone.INFO) }
+        val url = server.start()
+        ConnState.relaySession = server
+        return url
     }
 
     // ───────────────────────── Navegador para enlaces de página ─────────────────────────
@@ -1562,10 +1478,11 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        // El relay (ServerSocket local) se desconecta al destruir la Activity. El payload
-        // que ya está en la PS4 sigue su curso porque la descarga no depende de la app.
-        relay?.close()
-        relay = null
+        // El relay (servidor local) ya no pertenece a la Activity: si hay una transferencia
+        // activa, sigue sirviendo a la PS4 aunque Android destruya o recree la pantalla. Se
+        // apaga al completar, al cancelar la tarea, al desconectar o tras 10 minutos sin
+        // peticiones. Solo se suelta la referencia a esta pantalla para no retenerla.
+        ConnState.relaySession?.observer = null
         browser?.destroy()
         settings?.destroy()
         browser = null
@@ -1599,6 +1516,12 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Si la pantalla se recreó durante un Relay, el servidor sigue vivo en ConnState:
+        // se vuelve a enganchar el aviso para que los cortes se vean en el panel.
+        ConnState.relaySession?.let { session ->
+            session.observer = { text, error -> say(text, if (error) Tone.ERROR else Tone.INFO) }
+            if (session.active) ConnState.resolved?.let { showMode(it) }
+        }
         val connected = ConnState.restore(this)
         // `resolved` es una vista de ConnState.resolved: si se restauró un PKG preparado con su
         // Referer/UA, el campo no debe volver a prepararlo ni perder la cadena de verificacion.

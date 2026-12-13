@@ -7,8 +7,8 @@ import java.net.Socket
 /** Utilidades de red hacia la consola, compartidas por la Activity y el servicio de keep-alive. */
 object Console {
 
-    fun isOpen(ip: String, port: Int): Boolean = try {
-        Socket().use { it.connect(InetSocketAddress(ip, port), 1500) }
+    fun isOpen(ip: String, port: Int, timeoutMs: Int = 1500): Boolean = try {
+        Socket().use { it.connect(InetSocketAddress(ip, port), timeoutMs) }
         true
     } catch (e: Exception) {
         false

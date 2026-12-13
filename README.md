@@ -1,7 +1,7 @@
 
 
 <p align="center">
-  <img src="app/src/main/res/drawable-nodpi/ic_ps4icon.webp" alt="PKG BRIDGE" width="330">
+  <img src="app/src/main/res/drawable-nodpi/ic_splash_logo.png" alt="PKG BRIDGE" width="330">
 </p>
 
 <h1 align="center">PKG BRIDGE 🌉</h1>
@@ -32,6 +32,20 @@ disponible.
 
 Antes de enviar, la app avisa el **modo de transferencia**. En modo directo la PS4 descarga sola;
 en modo Relay hay que mantener el teléfono y la consola en la misma red hasta que termine.
+
+## Relay en Wi-Fi doméstica
+
+El Relay sirve el PKG desde el teléfono a la PS4 y ahora tolera cortes de red domésticos:
+
+- Si el enlace de origen o la Wi-Fi se cortan a mitad de la descarga, el Relay **reanuda desde el
+  byte exacto** que ya se entregó (`Range: bytes=<enviado>-`) y sigue en la misma conexión. La PS4
+  no recibe un cuerpo truncado.
+- Mientras hay una tarea activa, el Relay vive fuera de la pantalla: **no se cierra** al apagar el
+  teléfono ni al salir de la app, y mantiene la radio despierta con un wake lock y un Wi-Fi lock.
+- La app avisa cuando el servidor del enlace **no permite reanudar**: en ese caso la PS4 reinicia
+  la petición desde el principio en vez de fallar con CE-32918-3.
+- Se admiten hasta **6 conexiones simultáneas** de la consola, que es lo que usa BGFT para
+  descargar por segmentos.
 
 ## Compatibilidad
 

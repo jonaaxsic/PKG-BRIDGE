@@ -189,7 +189,7 @@ class SettingsScreen(
                 "Estás al día (V$current)"
             }
             clearDownload()
-            setAction(if (newer) "Sin APK disponible" else "Estás al día", false)
+            setAction(if (newer) "Sin APK disponible" else "Actualizar", !newer)
             return
         }
         tvUpdateStatus.text = "Nueva versión ${info.version} disponible"
@@ -204,7 +204,10 @@ class SettingsScreen(
             return
         }
         val current = versionName()
-        if (!UpdateChecker.shouldOfferUpdate(current, info.version, info.apkUrl != null)) return
+        if (!UpdateChecker.shouldOfferUpdate(current, info.version, info.apkUrl != null)) {
+            check(manual = true)
+            return
+        }
 
         when (ReleaseDownloader.status(activity, downloadId)) {
             DownloadManager.STATUS_SUCCESSFUL -> {
@@ -275,7 +278,7 @@ class SettingsScreen(
             return
         }
         if (!UpdateChecker.shouldOfferUpdate(versionName(), info.version, info.apkUrl != null)) {
-            setAction("Estás al día", false)
+            setAction("Actualizar", true)
             pbUpdateDownload.visibility = View.GONE
             stopProgress()
             return

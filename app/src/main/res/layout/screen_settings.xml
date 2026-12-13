@@ -430,28 +430,24 @@
             </LinearLayout>
         </ScrollView>
 
-        <!-- Pie fijo del actualizador: visible siempre, bloqueado hasta comprobar. -->
+        <!-- Pie fijo del actualizador: tarjeta redondeada con aire abajo para que el botón
+             no quede pegado al gesto de navegación del sistema. -->
         <LinearLayout
             android:id="@+id/updateFooter"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@color/surface"
+            android:background="@drawable/bg_update_footer"
             android:orientation="vertical"
             android:paddingStart="18dp"
-            android:paddingTop="8dp"
+            android:paddingTop="6dp"
             android:paddingEnd="18dp"
-            android:paddingBottom="8dp">
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:background="@color/divider" />
+            android:paddingBottom="18dp">
 
             <TextView
                 android:id="@+id/tvUpdateStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="10dp"
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:text="Comprobando actualización…"
@@ -473,8 +469,8 @@
             <LinearLayout
                 android:id="@+id/btnUpdateAction"
                 android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:layout_marginTop="8dp"
+                android:layout_height="46dp"
+                android:layout_marginTop="10dp"
                 android:background="@drawable/bg_btn_primary"
                 android:clickable="true"
                 android:enabled="false"

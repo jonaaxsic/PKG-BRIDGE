@@ -170,14 +170,20 @@ object PkgNet {
         }
     }
 
-    /** Lee solo los primeros 128 bytes del enlace para validar que es un PKG. */
+    /**
+     * Lee los primeros 1080 bytes del enlace para validar que es un PKG.
+     *
+     * Ademas de la firma `CNT`, del content_id, del tipo y del flag patch, lee el tamano que
+     * declara la cabecera PKG (uint64 big-endian en 0x430). Ese dato permite avisar cuando el
+     * enlace no es el archivo completo (un cuerpo truncado nunca instala: CE-32918-3).
+     */
     fun inspect(
         link: String,
         ref: String?,
         agent: String,
         cookies: (String) -> String? = { null }
     ): Pkg {
-        val c = open(link, "bytes=0-127", ref, agent, cookies = cookies)
+        val c = open(link, "bytes=0-1079", ref, agent, cookies = cookies)
         try {
             val code = c.responseCode
             // Un 404 es una URL inexistente o cortada al borrar: nunca debe abrir el navegador.
@@ -204,7 +210,7 @@ object PkgNet {
             } else {
                 c.getHeaderField("Content-Length")?.toLongOrNull()
             } ?: throw IllegalStateException("El servidor no informa el tamano.")
-            val head = ByteArray(128)
+            val head = ByteArray(HEADER_BYTES)
             DataInputStream(c.inputStream).readFully(head)
             if (!head.copyOf(4).contentEquals(byteArrayOf(0x7F, 0x43, 0x4E, 0x54))) {
                 throw IllegalStateException("El enlace no es un PKG.")
@@ -218,13 +224,28 @@ object PkgNet {
             }
             val id = String(head, 64, 36, Charsets.US_ASCII).trimEnd('\u0000')
             val patch = (bb.getInt(120) and 0x60100000) != 0
+            val headerSize = bb.getLong(HEADER_SIZE_OFFSET).takeIf { it > 0 }
             // El sondeo se hace sin Referer ni cookies, igual que la PS4. En sitios con
             // anti-hotlink (AkiraBox) da 403 y el aviso debe decir Relay, que es el modo real.
             val finalUrl = c.url.toString()
             val direct = probeDirect(finalUrl, agent)
-            return Pkg(finalUrl, link, id, size, pkgType, patch, ref, agent, modeFor(finalUrl, direct))
+            return Pkg(
+                finalUrl,
+                link,
+                id,
+                size,
+                pkgType,
+                patch,
+                ref,
+                agent,
+                modeFor(finalUrl, direct),
+                headerSize
+            )
         } finally {
             c.disconnect()
         }
     }
+
+    private const val HEADER_BYTES = 1080
+    private const val HEADER_SIZE_OFFSET = 0x430
 }
