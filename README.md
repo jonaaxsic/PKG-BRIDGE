@@ -1,7 +1,7 @@
 
 
 <p align="center">
-  <img src="app/src/main/res/drawable-nodpi/ic_splash_logo.png" alt="PKG BRIDGE" width="330">
+  <img src="app/src/main/res/drawable-nodpi/ic_splash_logo.png" alt="PKG BRIDGE" width="300">
 </p>
 
 <h1 align="center">PKG BRIDGE 🌉</h1>
