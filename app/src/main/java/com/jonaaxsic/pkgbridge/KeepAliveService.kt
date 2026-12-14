@@ -10,14 +10,12 @@ import android.os.Build
 import android.os.IBinder
 
 /**
- * Mantiene viva la conexion con la consola mientras la Activity no este visible.
+ * Mantiene el proceso vivo con la notificacion permanente mientras hay una conexion.
  *
- * Android exige una notificacion permanente para que el proceso no lo mate en segundo plano;
- * el usuario la aprobo. El costo es un TCP connect cada 45 segundos, que es insignificante
- * para la bateria.
- *
- * Si el servidor 12800 se cayo, vuelve a cargar el payload solo, para que no haya que
- * activar y desactivar nada en la consola.
+ * No comprueba ni recarga el payload: el puerto 12800 pertenece a la consola y reenviar el
+ * payload reinicia su servidor, que vuelve a imprimir "Payload server listening" y pierde el
+ * task_id de la descarga en curso. La conexion se comprueba una sola vez al volver a la app
+ * y, si el usuario lo pide, al tocar Conectar o Reconectar.
  */
 class KeepAliveService : Service() {
 
@@ -31,35 +29,21 @@ class KeepAliveService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
         running = true
         worker = Thread {
-            var failures = 0
-            var lastRelay = false
+            var lastRelay = ConnState.relaySession?.active == true
+            var lastVerified = ConnState.verified
             while (running) {
-                val host = ConnState.host
+                // El texto de la notificacion depende del Relay y del estado verificado. Se
+                // refresca localmente, sin tocar la red: este servicio ya no comprueba ni
+                // reenvia el payload.
                 val relay = ConnState.relaySession?.active == true
-                if (relay != lastRelay) {
+                val verified = ConnState.verified
+                if (relay != lastRelay || verified != lastVerified) {
                     lastRelay = relay
+                    lastVerified = verified
                     startForeground(NOTIFICATION_ID, buildNotification())
                 }
-                if (host.isNotEmpty() && ConnState.conn == Conn.ON) {
-                    // Dos fallos seguidos con un timeout mas largo: un pico de latencia no
-                    // debe reenviar el payload. Y nunca se reenvia durante un Relay activo:
-                    // reiniciar el payload en plena descarga corta la transferencia.
-                    if (!Console.isOpen(host, 12800, timeoutMs = 3000)) {
-                        failures += 1
-                        if (!relay && failures >= 2) {
-                            try {
-                                Console.loadPayload(this, host)
-                                failures = 0
-                            } catch (e: Exception) {
-                                // La consola no responde: se reintenta en el proximo ciclo.
-                            }
-                        }
-                    } else {
-                        failures = 0
-                    }
-                }
                 try {
-                    Thread.sleep(PING_MS)
+                    Thread.sleep(REFRESH_MS)
                 } catch (e: InterruptedException) {
                     break
                 }
@@ -87,10 +71,11 @@ class KeepAliveService : Service() {
             ch.setShowBadge(false)
             nm.createNotificationChannel(ch)
         }
-        val text = if (ConnState.relaySession?.active == true) {
-            "Transfiriendo por Relay a ${ConnState.host}."
-        } else {
-            "Conectado con ${ConnState.host}. La descarga sigue en la consola."
+        val text = when {
+            ConnState.relaySession?.active == true -> "Transfiriendo por Relay a ${ConnState.host}."
+            ConnState.host.isEmpty() -> "Sin conexión activa."
+            ConnState.verified -> "Conectado con ${ConnState.host}. La descarga sigue en la consola."
+            else -> "Conexión con ${ConnState.host} sin verificar."
         }
         return if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL_ID)
@@ -115,7 +100,7 @@ class KeepAliveService : Service() {
     companion object {
         private const val CHANNEL_ID = "keepalive"
         private const val NOTIFICATION_ID = 1
-        private const val PING_MS = 45_000L
+        private const val REFRESH_MS = 3_000L
 
         fun start(context: Context) {
             val i = Intent(context, KeepAliveService::class.java)

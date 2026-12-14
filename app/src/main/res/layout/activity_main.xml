@@ -683,7 +683,6 @@
                     android:background="@color/divider" />
 
                 <TextView
-                    android:id="@+id/tvVersion"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="10dp"
@@ -829,15 +828,5 @@
                 android:indeterminate="true"
                 android:indeterminateTint="@color/accent" />
         </LinearLayout>
-
-        <TextView
-            android:id="@+id/splashVersion"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom|center_horizontal"
-            android:layout_marginBottom="28dp"
-            android:text="V1.0.3"
-            android:textColor="@color/text_hint"
-            android:textSize="11sp" />
     </FrameLayout>
 </FrameLayout>

@@ -99,7 +99,6 @@ class MainActivity : Activity() {
     private lateinit var ivStatus: ImageView
     private lateinit var tvStatus: TextView
     private lateinit var btnBrowser: View
-    private lateinit var tvVersion: TextView
     private lateinit var btnTransfers: View
     private lateinit var btnSettings: View
     private lateinit var settingsBadge: View
@@ -183,7 +182,6 @@ class MainActivity : Activity() {
         ivStatus = findViewById(R.id.ivStatus)
         tvStatus = findViewById(R.id.tvStatus)
         btnBrowser = findViewById(R.id.btnBrowser)
-        tvVersion = findViewById(R.id.tvVersion)
         btnTransfers = findViewById(R.id.btnTransfers)
         btnSettings = findViewById(R.id.btnSettings)
         settingsBadge = findViewById(R.id.settingsBadge)
@@ -198,9 +196,6 @@ class MainActivity : Activity() {
         ivBanner = findViewById(R.id.ivBanner)
         splash = findViewById(R.id.splash)
         transferCard = findViewById(R.id.transferCard)
-        val version = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
-        tvVersion.text = "PKG BRIDGE V$version"
-        findViewById<TextView>(R.id.splashVersion).text = "V$version"
         prefs = BrowserPreferences(this)
         settings = SettingsScreen(
             activity = this,
@@ -332,6 +327,9 @@ class MainActivity : Activity() {
 
     /** Pinta el estado de conexión: píldora, botón, campo de IP y botón de envío. */
     private fun render() {
+        // El aviso de reconexión solo es accionable en el estado "Sin verificar".
+        tvLink.setOnClickListener(null)
+        tvLink.isClickable = false
         val color: Int
         when (conn) {
             Conn.OFF -> {
@@ -353,10 +351,20 @@ class MainActivity : Activity() {
                 btnConnect.setBackgroundResource(R.drawable.bg_btn_primary)
             }
             Conn.ON -> {
-                color = getColor(R.color.ok)
-                tvPill.text = "Conectado"
+                if (ConnState.verified) {
+                    color = getColor(R.color.ok)
+                    tvPill.text = "Conectado"
+                    tvLink.text = "Payload activo en el puerto 12800."
+                } else {
+                    // La comprobación pasiva no encontró el 12800: no se cierra nada, solo se
+                    // avisa. La descarga que ya empezó sigue viva y no se reenvía el payload.
+                    color = getColor(R.color.warn)
+                    tvPill.text = "Sin verificar"
+                    tvLink.text = "No se pudo comprobar el payload. Toca aquí para reconectar."
+                    tvLink.setOnClickListener { reconnect() }
+                    tvLink.isClickable = true
+                }
                 tvIpLine.text = "IP: $host"
-                tvLink.text = "Payload activo en el puerto 12800."
                 tvConnect.text = "Desconectar"
                 ivConnect.setImageResource(R.drawable.ic_power)
                 btnConnect.setBackgroundResource(R.drawable.bg_btn_danger)
@@ -654,6 +662,7 @@ class MainActivity : Activity() {
                     if (gen == connGen) {
                         host = target
                         conn = Conn.ON
+                        ConnState.verified = true
                         ConnState.persist(this)
                         KeepAliveService.start(this)
                         render()
@@ -666,6 +675,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (gen == connGen) {
                         conn = Conn.OFF
+                        ConnState.verified = false
                         render()
                         say(
                             "No se pudo conectar con $target.\n" +
@@ -674,6 +684,70 @@ class MainActivity : Activity() {
                             Tone.ERROR
                         )
                     }
+                }
+            }
+        }.start()
+    }
+
+    /**
+     * Reintento manual de la conexión desde el aviso "Sin verificar". Lo pidió el usuario, así
+     * que aquí sí se puede recargar el payload; si falla, no borra la conexión ni cierra el
+     * Relay: la descarga que ya empezó en la consola sigue viva.
+     */
+    private fun reconnect() {
+        val target = host
+        if (target.isEmpty()) return
+        if (sending) {
+            say("Espera a que termine el envío para reconectar.", Tone.INFO)
+            return
+        }
+        if (ConnState.relaySession?.active == true) {
+            // Con un Relay sirviendo a la PS4, recargar el payload solo perdería el task_id
+            // de la descarga en curso. La transferencia no depende del 12800.
+            say(
+                "Hay una descarga por Relay en curso. Reconectar puede reiniciar el payload; " +
+                    "espera a que termine.",
+                Tone.INFO
+            )
+            return
+        }
+        // Se guarda la conexión todavía en ON: si el proceso muere durante el reintento, al
+        // volver se restaura el host y la comprobación pasiva decide sin perder la conexión.
+        ConnState.persist(this)
+        conn = Conn.BUSY
+        render()
+        say("Reconectando con $target…")
+        connGen += 1
+        val gen = connGen
+        Thread {
+            // Mismo par de intentos que Conectar: el PayLoader recién activado tarda en aceptar.
+            var failure: Exception? = null
+            for (attempt in 1..2) {
+                try {
+                    Console.loadPayload(this, target)
+                    failure = null
+                    break
+                } catch (e: Exception) {
+                    failure = e
+                    if (attempt < 2) Thread.sleep(1200)
+                }
+            }
+            runOnUiThread {
+                if (gen != connGen) return@runOnUiThread
+                if (failure == null) {
+                    ConnState.verified = true
+                    conn = Conn.ON
+                    render()
+                    say("Conectado con $target.", Tone.OK)
+                } else {
+                    ConnState.verified = false
+                    conn = Conn.ON
+                    render()
+                    say(
+                        "Todavía no se pudo comprobar el payload en $target.\n" +
+                            "La descarga que ya empezó sigue en la consola; revisa la IP o el PayLoader.",
+                        Tone.ERROR
+                    )
                 }
             }
         }.start()
@@ -870,6 +944,12 @@ class MainActivity : Activity() {
             try {
                 say("Conectando con la PS4…")
                 Console.loadPayload(this, target)
+                // Si el payload respondió, el 12800 está abierto: la píldora no debe seguir
+                // diciendo "Sin verificar" después de un envío correcto.
+                if (mine == run) {
+                    ConnState.verified = true
+                    runOnUiThread { if (mine == run) render() }
+                }
                 if (mine != run) return@Thread
                 val check = checkTask(taskKey, target)
                 if (check.state == TaskState.DONE) {
@@ -1054,8 +1134,8 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 if (isTaskGone(e)) {
                     // La PS4 respondió y ya no conoce la tarea: se canceló en la consola.
-                    // Se libera el registro para poder reenviarla sin reiniciar la app.
-                    ConnState.relaySession?.stop()
+                    // Se libera el registro para poder reenviarla sin reiniciar la app. El
+                    // Relay sigue vivo: se cierra solo por inactividad o al desconectar.
                     ConnState.markTask(key, TaskStatus.CANCELLED, taskId)
                     ConnState.persist(this)
                     say(
@@ -1080,7 +1160,8 @@ class MainActivity : Activity() {
                 return
             }
             if (p.optLong("error") != 0L) {
-                ConnState.relaySession?.stop()
+                // Un error de la tarea no debe tumbar el servidor: la PS4 puede reintentar y
+                // el Relay se apaga solo por inactividad o cuando el usuario desconecta.
                 ConnState.markTask(key, TaskStatus.FAILED, taskId)
                 ConnState.persist(this)
                 say("La PS4 informa el error ${p.optLong("error")} en ${pkg.id}. Revisa la consola.", Tone.ERROR)
@@ -1534,7 +1615,8 @@ class MainActivity : Activity() {
             suppressResolve = false
         }
         if (connected) {
-            // El servicio verifica que 12800 siga vivo y recarga el payload si se cayó.
+            // El servicio solo mantiene el proceso y la notificación; la comprobación del
+            // payload es pasiva y no lo recarga.
             KeepAliveService.start(this)
             render()
             say("Conectado con $host.")
@@ -1545,33 +1627,21 @@ class MainActivity : Activity() {
     }
 
     /**
-     * El estado "Conectado" se guarda y se restaura, pero la consola pudo reiniciarse o perder
-     * el payload. Se comprueba el 12800 de verdad y, si no responde, se vuelve a cargar el
-     * payload una vez; solo si tampoco así responde se pasa a Desconectado.
+     * Comprobación pasiva al volver a la app: solo mira si el 12800 responde. No recarga el
+     * payload (recargarlo lo reiniciaba y perdía el task_id de la descarga) y no borra la
+     * conexión restaurada: si no responde, la UI queda en "Sin verificar" y el usuario decide
+     * si toca Reconectar.
      */
     private fun verifyConnection() {
         val target = host
         if (target.isEmpty()) return
         val gen = connGen
         Thread {
-            val ok = try {
-                Console.loadPayload(this, target)
-                true
-            } catch (e: Exception) {
-                false
-            }
-            if (ok) return@Thread
+            val ok = Console.isOpen(target, 12800, timeoutMs = 3000)
             runOnUiThread {
                 if (gen != connGen || conn != Conn.ON || host != target) return@runOnUiThread
-                ConnState.clear()
-                ConnState.persist(this)
-                KeepAliveService.stop(this)
+                ConnState.verified = ok
                 render()
-                say(
-                    "La conexión con $target ya no responde.\n" +
-                        "Activa el PayLoader en GoldHEN y toca Conectar.",
-                    Tone.ERROR
-                )
             }
         }.start()
     }

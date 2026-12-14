@@ -29,6 +29,13 @@ object ConnState {
     /** Última URL escrita en el formulario, para restaurarla al volver. */
     @Volatile var url: String = ""
 
+    /**
+     * true si el puerto 12800 respondió la última comprobación. En un proceso nuevo arranca en
+     * false y la comprobación pasiva lo actualiza al volver a la app. Nunca cierra la conexión
+     * por sí sola.
+     */
+    @Volatile var verified: Boolean = false
+
     /** Cola de PKG pendientes (base -> update -> DLC), en orden. Segura entre hilos. */
     @Volatile var queue: MutableList<String> = CopyOnWriteArrayList()
 
@@ -74,8 +81,10 @@ object ConnState {
 
     /**
      * Restaura lo que se guardó. Devuelve true si había una conexión registrada: en ese caso la
-     * Activity puede pintar "Conectado" sin volver a cargar el payload, y el servicio se encarga
-     * de verificar que el puerto 12800 siga vivo.
+     * Activity puede pintar la conexión sin volver a cargar el payload. El último resultado de
+     * la comprobación se conserva en memoria para no parpadear en cada reanudación; en un
+     * proceso nuevo arranca en false y la comprobación pasiva lo actualiza. Nunca recarga el
+     * payload solo.
      */
     fun restore(context: Context): Boolean {
         val s = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -124,6 +133,7 @@ object ConnState {
     fun clear() {
         conn = Conn.OFF
         host = ""
+        verified = false
         relaySession?.stop()
         relaySession = null
     }
