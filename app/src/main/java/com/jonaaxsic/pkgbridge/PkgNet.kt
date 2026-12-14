@@ -4,6 +4,7 @@ import java.io.DataInputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.net.URLDecoder
 import java.nio.ByteBuffer
 
 /**
@@ -15,6 +16,22 @@ import java.nio.ByteBuffer
  */
 /** Modo real de la transferencia: directo a la PS4 o a traves del puente del telefono. */
 enum class TransferMode { DIRECT, RELAY }
+
+/**
+ * Contenedor que la PS4 no puede instalar. La app solo transfiere PKG: cuando el enlace entrega
+ * un RAR, ZIP o 7z se descarta antes de encolarlo y se avisa al usuario con el nombre real.
+ */
+class UnsupportedContainer(
+    val kind: String,
+    val fileName: String?
+) : Exception(
+    buildString {
+        append("Este archivo es un $kind")
+        if (!fileName.isNullOrBlank()) append(" ($fileName)")
+        append(". La PS4 no instala archivos $kind, así que la app no puede procesarlo. ")
+        append("Descarga un PKG o extrae el $kind en tu PC.")
+    }
+)
 
 object PkgNet {
     /** Convierte un enlace de vista de Google Drive en enlace de descarga directa. */
@@ -205,13 +222,21 @@ object PkgNet {
             if (code != 206 && code != 200) {
                 throw IllegalStateException("El servidor respondio $code (${c.contentType}).")
             }
+            val stream = DataInputStream(c.inputStream)
+            val magic = ByteArray(MAGIC_BYTES)
+            stream.readFully(magic)
+            // El tipo se decide por la firma real, no por el host ni por la extension del
+            // nombre: la misma comprobacion vale para SuperPSX, PSPKG, Google Drive, MediaFire
+            // o cualquier otra fuente. Un RAR/ZIP/7z se descarta antes de encolarlo.
+            containerOf(magic)?.let { throw UnsupportedContainer(it, fileNameOf(c)) }
             val size = if (code == 206) {
                 c.getHeaderField("Content-Range")?.substringAfter('/')?.toLongOrNull()
             } else {
                 c.getHeaderField("Content-Length")?.toLongOrNull()
             } ?: throw IllegalStateException("El servidor no informa el tamano.")
             val head = ByteArray(HEADER_BYTES)
-            DataInputStream(c.inputStream).readFully(head)
+            System.arraycopy(magic, 0, head, 0, magic.size)
+            stream.readFully(head, magic.size, HEADER_BYTES - magic.size)
             if (!head.copyOf(4).contentEquals(byteArrayOf(0x7F, 0x43, 0x4E, 0x54))) {
                 throw IllegalStateException("El enlace no es un PKG.")
             }
@@ -246,6 +271,47 @@ object PkgNet {
         }
     }
 
+    /**
+     * Firma del contenedor cuando no es un PKG, o null si el archivo puede ser un PKG.
+     * RAR 4 y 5 comparten los primeros 6 bytes; el septimo distingue la version y no hace falta.
+     */
+    private fun containerOf(magic: ByteArray): String? = when {
+        magic.size >= 6 &&
+            magic[0] == 0x52.toByte() && magic[1] == 0x61.toByte() &&
+            magic[2] == 0x72.toByte() && magic[3] == 0x21.toByte() &&
+            magic[4] == 0x1A.toByte() && magic[5] == 0x07.toByte() -> "RAR"
+        magic.size >= 2 && magic[0] == 0x50.toByte() && magic[1] == 0x4B.toByte() -> "ZIP"
+        magic.size >= 6 &&
+            magic[0] == 0x37.toByte() && magic[1] == 0x7A.toByte() &&
+            magic[2] == 0xBC.toByte() && magic[3] == 0xAF.toByte() &&
+            magic[4] == 0x27.toByte() && magic[5] == 0x1C.toByte() -> "7z"
+        else -> null
+    }
+
+    /**
+     * Nombre real del archivo: `Content-Disposition` (incluido `filename*`) o el ultimo segmento
+     * de la URL final, ya decodificado. Se usa para que el usuario sepa que archivo se descarto.
+     */
+    private fun fileNameOf(c: HttpURLConnection): String? {
+        val disposition = c.getHeaderField("Content-Disposition")
+        val fromHeader = disposition?.let { header ->
+            val extended = Regex("filename\\*\\s*=\\s*[^']*''([^;]+)", RegexOption.IGNORE_CASE)
+                .find(header)?.groupValues?.get(1)
+            val plain = extended ?: Regex("filename\\s*=\\s*\"?([^\";]+)\"?", RegexOption.IGNORE_CASE)
+                .find(header)?.groupValues?.get(1)
+            plain?.trim()?.trim('"')?.takeIf { it.isNotBlank() }
+        }
+        val raw = fromHeader
+            ?: c.url?.path?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: return null
+        return try {
+            URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8")
+        } catch (e: Exception) {
+            raw
+        }
+    }
+
     private const val HEADER_BYTES = 1080
     private const val HEADER_SIZE_OFFSET = 0x430
+    private const val MAGIC_BYTES = 8
 }

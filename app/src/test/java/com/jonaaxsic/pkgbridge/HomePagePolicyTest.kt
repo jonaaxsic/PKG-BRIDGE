@@ -55,6 +55,26 @@ class HomePagePolicyTest {
     }
 
     @Test
+    fun `pspkg is a selectable source with its own search`() {
+        assertEquals(
+            "https://pspkg.com/ps4/?search=gta+5",
+            HomePagePolicy.searchUrl(HomePagePolicy.PSPKG_HOME, "gta 5")
+        )
+        assertTrue(HomePagePolicy.isPspkgHost("https://pspkg.com/ps4/"))
+        assertTrue(HomePagePolicy.isPspkgHost("https://www.pspkg.com/ps4/x"))
+        assertFalse(HomePagePolicy.isPspkgHost("https://notpspkg.com/x"))
+        assertFalse(HomePagePolicy.isPspkgHost(null))
+    }
+
+    @Test
+    fun `source names cover the three presets`() {
+        assertEquals("SuperPSX", HomePagePolicy.sourceName(HomePagePolicy.DEFAULT_HOME))
+        assertEquals("PSPKG", HomePagePolicy.sourceName(HomePagePolicy.PSPKG_HOME))
+        assertEquals("Google", HomePagePolicy.sourceName(HomePagePolicy.GOOGLE_HOME))
+        assertEquals("Personalizada", HomePagePolicy.sourceName("https://example.com/x"))
+    }
+
+    @Test
     fun `google detection covers subdomains only`() {
         assertTrue(HomePagePolicy.isGoogle("https://www.google.com/"))
         assertTrue(HomePagePolicy.isGoogle("https://google.com/search"))

@@ -35,6 +35,11 @@ class SettingsScreen(
 
     private lateinit var tvHomeValue: TextView
     private lateinit var tvUpdateStatus: TextView
+    private lateinit var tvUpdateTitle: TextView
+    private lateinit var tvUpdateSubtitle: TextView
+    private lateinit var tvUpdatePill: TextView
+    private lateinit var tvUpdateCurrent: TextView
+    private lateinit var tvUpdateNew: TextView
     private lateinit var btnUpdateAction: View
     private lateinit var tvUpdateAction: TextView
     private lateinit var pbUpdateDownload: ProgressBar
@@ -62,17 +67,26 @@ class SettingsScreen(
         btnUpdateAction = view.findViewById(R.id.btnUpdateAction)
         tvUpdateAction = view.findViewById(R.id.tvUpdateAction)
         pbUpdateDownload = view.findViewById(R.id.pbUpdateDownload)
+        tvUpdateTitle = view.findViewById(R.id.tvUpdateTitle)
+        tvUpdateSubtitle = view.findViewById(R.id.tvUpdateSubtitle)
+        tvUpdatePill = view.findViewById(R.id.tvUpdatePill)
+        tvUpdateCurrent = view.findViewById(R.id.tvUpdateCurrent)
+        tvUpdateNew = view.findViewById(R.id.tvUpdateNew)
         tvAboutVersion = view.findViewById(R.id.tvAboutVersion)
 
         view.findViewById<View>(R.id.btnSettingsBack).setOnClickListener { close() }
         view.findViewById<View>(R.id.rowHomePage).setOnClickListener { editHome() }
-        view.findViewById<View>(R.id.rowUpdates).setOnClickListener { check(manual = true) }
         view.findViewById<View>(R.id.rowAbout).setOnClickListener { showAbout() }
         view.findViewById<View>(R.id.rowCredits).setOnClickListener { showCredits() }
         view.findViewById<View>(R.id.rowLicenses).setOnClickListener { showLicenses() }
+        view.findViewById<View>(R.id.rowHowItWorks).setOnClickListener {
+            Onboarding.show(activity)
+        }
         btnUpdateAction.setOnClickListener { primaryAction() }
 
         tvAboutVersion.text = "Versión ${versionName()}"
+        tvUpdateCurrent.text = versionName()
+        tvUpdateNew.text = versionName()
         refreshHome()
 
         downloadId = updatePrefs.getLong("downloadId", -1L)
@@ -84,6 +98,18 @@ class SettingsScreen(
         } else if (downloadId > 0) {
             registerReceiver()
         }
+    }
+
+    /**
+     * Inicia la descarga desde el aviso flotante del home, sin abrir esta pantalla. Reutiliza el
+     * mismo flujo de siempre: DownloadManager, progreso, permiso de instalacion e instalador.
+     * Devuelve true si la descarga quedo en curso (o si ya estaba lista para instalar).
+     */
+    fun startUpdate(info: ReleaseInfo): Boolean {
+        release = info
+        syncDownloadWith(info)
+        renderRelease(info)
+        return primaryAction()
     }
 
     fun open() {
@@ -103,8 +129,8 @@ class SettingsScreen(
         } else if (!checking) {
             check(manual = false)
         } else {
-            tvUpdateStatus.text = "Buscando actualizaciones…"
-            setAction("Comprobando…", false)
+            renderChecking()
+            pbUpdateDownload.visibility = View.GONE
         }
     }
 
@@ -135,8 +161,7 @@ class SettingsScreen(
         if (checking) return
         checking = true
         checkFailed = false
-        tvUpdateStatus.text = "Buscando actualizaciones…"
-        setAction("Comprobando…", false)
+        renderChecking()
         pbUpdateDownload.visibility = View.GONE
         stopProgress()
         Thread {
@@ -181,7 +206,17 @@ class SettingsScreen(
         val newer = UpdateChecker.isNewer(info.version, current)
         val offer = UpdateChecker.shouldOfferUpdate(current, info.version, info.apkUrl != null)
 
-        // Sin version nueva (o sin APK) el pie queda deshabilitado, nunca oculto.
+        tvUpdateCurrent.text = current
+        tvUpdateNew.text = if (newer) info.version else current
+        tvUpdatePill.visibility = if (newer) View.VISIBLE else View.GONE
+        tvUpdateTitle.text = if (newer) "Actualización disponible" else "Estás al día"
+        tvUpdateSubtitle.text = if (newer) {
+            "Nueva versión de PKG Bridge"
+        } else {
+            "Tenés la última versión de PKG Bridge"
+        }
+
+        // La tarjeta queda siempre visible: sin version nueva el boton solo se deshabilita.
         if (!offer) {
             tvUpdateStatus.text = if (newer) {
                 "Nueva versión ${info.version} sin APK disponible"
@@ -189,34 +224,46 @@ class SettingsScreen(
                 "Estás al día (V$current)"
             }
             clearDownload()
-            setAction(if (newer) "Sin APK disponible" else "Actualizar", !newer)
+            setAction(if (newer) "Sin APK disponible" else "Actualizar", false)
             return
         }
         tvUpdateStatus.text = "Nueva versión ${info.version} disponible"
-        setAction("Descargar V${info.version}", true)
+        setAction("Actualizar", true)
         refreshDownload()
     }
 
-    private fun primaryAction() {
+    /** Estado transitorio mientras se consulta la ultima version publicada. */
+    private fun renderChecking() {
+        val current = versionName()
+        tvUpdateTitle.text = "Actualización disponible"
+        tvUpdateSubtitle.text = "Nueva versión de PKG Bridge"
+        tvUpdatePill.visibility = View.GONE
+        tvUpdateCurrent.text = current
+        tvUpdateNew.text = current
+        tvUpdateStatus.text = "Buscando actualizaciones…"
+        setAction("Comprobando…", false)
+    }
+
+    private fun primaryAction(): Boolean {
         val info = release
         if (info == null) {
             if (checkFailed) check(manual = true)
-            return
+            return false
         }
         val current = versionName()
         if (!UpdateChecker.shouldOfferUpdate(current, info.version, info.apkUrl != null)) {
             check(manual = true)
-            return
+            return false
         }
 
         when (ReleaseDownloader.status(activity, downloadId)) {
             DownloadManager.STATUS_SUCCESSFUL -> {
                 install()
-                return
+                return true
             }
             DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING -> {
                 onMessage("La descarga ya está en curso.")
-                return
+                return true
             }
             DownloadManager.STATUS_FAILED -> clearDownload()
             else -> Unit
@@ -225,7 +272,7 @@ class SettingsScreen(
         val id = ReleaseDownloader.enqueue(activity, info)
         if (id == null) {
             onMessage("No se pudo iniciar la descarga. Probá de nuevo en unos minutos.")
-            return
+            return false
         }
         downloadId = id
         updatePrefs.edit()
@@ -239,6 +286,7 @@ class SettingsScreen(
         scheduleProgress()
         onMessage("Descargando la actualización dentro de la app.")
         registerReceiver()
+        return true
     }
 
     private fun install() {
@@ -278,13 +326,13 @@ class SettingsScreen(
             return
         }
         if (!UpdateChecker.shouldOfferUpdate(versionName(), info.version, info.apkUrl != null)) {
-            setAction("Actualizar", true)
+            setAction("Actualizar", false)
             pbUpdateDownload.visibility = View.GONE
             stopProgress()
             return
         }
         if (downloadId <= 0) {
-            setAction("Descargar V${info.version}", true)
+            setAction("Actualizar", true)
             pbUpdateDownload.visibility = View.GONE
             stopProgress()
             return
@@ -390,7 +438,9 @@ class SettingsScreen(
             messageLines = listOf(
                 "Versión ${versionName()}",
                 "Puente entre tu Android y tu PS4 para enviar archivos PKG por la red local.",
-                "El navegador integrado detecta los enlaces PKG y los envía al PayLoader de la consola."
+                "El navegador integrado detecta los enlaces PKG y los envía al PayLoader de la consola.",
+                "Creado por jonaaxsic (PKG Bridge by Jonaaxsic).",
+                "GitHub: github.com/jonaaxsic"
             ),
             positiveLabel = "Cerrar",
             negativeLabel = null,
@@ -403,9 +453,9 @@ class SettingsScreen(
             context = activity,
             title = "Créditos",
             messageLines = listOf(
-                "PKG Bridge fue creada por jonaaxsic.",
-                "Agradecimiento especial a SuperPSX por el catálogo y los enlaces de juegos de PS4.",
-                "GoldHEN y PayLoader hacen posible la recepción de los PKG en la consola."
+                "PKG Bridge by jonaaxsic",
+                "GitHub: github.com/jonaaxsic",
+                "GoldHEN y el payload permiten que la PS4 reciba los paquetes PKG enviados desde la app."
             ),
             positiveLabel = "Cerrar",
             negativeLabel = null,
@@ -418,9 +468,8 @@ class SettingsScreen(
             context = activity,
             title = "Licencias",
             messageLines = listOf(
-                "PKG Bridge usa Android y la biblioteca estándar de Kotlin.",
-                "JUnit 4 (Eclipse Public License 1.0) solo se usa en las pruebas; no se incluye en el APK.",
-                "rpi_payload.bin: origen y licencia sin verificar. Consulta docs/PAYLOAD-PROVENANCE.md en el repositorio."
+                "Apache 2.0: podés usarla y modificarla.",
+                "Si la tomás, mencioná a PKG Bridge por jonaaxsic."
             ),
             positiveLabel = "Cerrar",
             negativeLabel = null,

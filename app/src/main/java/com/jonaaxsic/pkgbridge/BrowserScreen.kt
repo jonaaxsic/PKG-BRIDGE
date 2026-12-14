@@ -35,12 +35,12 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * Navegador de la cadena SuperPSX -> pagina dll -> MoCha.
+ * Navegador libre con pestañas (SuperPSX, PSPKG, Google o cualquier pagina).
  *
  * Mantiene pestañas reales y visibles (nada de WebViews ocultos), respeta el User-Agent Android
  * del resto de la app y captura la descarga para entregarla al mismo puente de MainActivity.
- * MoCha solo se acepta cuando la navegacion viene de una pagina de SuperPSX o de otra pagina
- * de MoCha ya abierta en la cadena; un enlace pegado directo se bloquea con una explicacion.
+ * MoCha se abre desde cualquier pagina: el Referer real es la pagina que entrego la descarga y
+ * el tipo de archivo (PKG o contenedor descartado) se decide por su firma binaria.
  */
 @SuppressLint("SetJavaScriptEnabled")
 class BrowserScreen(
@@ -94,24 +94,15 @@ class BrowserScreen(
         val tab = newTab(withHome = false)
         refreshConn()
         note(
-            "Navega libremente: SuperPSX, Google o cualquier pagina. La descarga se captura igual.",
+            "Navega libremente: SuperPSX, PSPKG, Google o cualquier página. La descarga se captura igual.",
             false
         )
-        if (isMochaHost(initialUrl)) {
-            tab.web.loadUrl(SUPERPSX_HOME)
-            guard()
-        } else {
-            tab.web.loadUrl(initialUrl.ifBlank { homeUrl() })
-        }
+        tab.web.loadUrl(initialUrl.ifBlank { homeUrl() })
     }
 
     /** Navega en la pestaña activa; se usa cuando el navegador ya esta abierto. */
     fun load(url: String) {
         if (!isOpen) return
-        if (isMochaHost(url)) {
-            guard()
-            return
-        }
         (active ?: newTab(withHome = false)).web.loadUrl(url)
     }
 
@@ -389,10 +380,6 @@ class BrowserScreen(
         address.clearFocus()
         (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
             ?.hideSoftInputFromWindow(address.windowToken, 0)
-        if (isMochaHost(url)) {
-            guard()
-            return
-        }
         (active ?: newTab()).web.loadUrl(url)
     }
 
@@ -697,16 +684,9 @@ class BrowserScreen(
         }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                // Bloquea intent://, market://, etc. que usan los anuncios para salir de la app.
                 val scheme = request.url.scheme ?: return true
-                if (scheme != "http" && scheme != "https" && scheme != "about" && scheme != "blob") return true
-                if (!request.isForMainFrame) return false
-                val url = request.url.toString()
-                val tab = view.tag as? Tab ?: return false
-                if (isMochaHost(url) && !canEnterMocha(tab)) {
-                    guard()
-                    return true
-                }
-                return false
+                return scheme != "http" && scheme != "https" && scheme != "about" && scheme != "blob"
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -727,10 +707,6 @@ class BrowserScreen(
                 if (!url.isNullOrEmpty()) {
                     tab.docUrl = url
                     if (isSuperpsxHost(url) || isMochaHost(url)) tab.lastChainUrl = url
-                }
-                if (tab.firstNavPending && !url.isNullOrEmpty() && url != "about:blank") {
-                    tab.firstNavPending = false
-                    if (!isMochaHost(url)) tab.openerSuperpsx = false
                 }
                 if (tab === active) {
                     progress.visibility = View.GONE
@@ -764,8 +740,6 @@ class BrowserScreen(
                 if (!isUserGesture) return false
                 val opener = view.tag as? Tab
                 val tab = newTab(withHome = false)
-                tab.openerSuperpsx = opener != null && isSuperpsxHost(opener.docUrl)
-                tab.firstNavPending = true
                 // Si el popup solo inicia una descarga no habra navegacion: el Referer real es
                 // la pagina que lo abrio, no "about:blank".
                 if (opener != null) {
@@ -799,17 +773,6 @@ class BrowserScreen(
         web.setDownloadListener { url, userAgent, _, _, _ ->
             onDownload(web, url, userAgent)
         }
-    }
-
-    /**
-     * Solo se permite MoCha cuando la pagina actual es SuperPSX (clic real en la cadena) o cuando
-     * la pestaña nacio de un SuperPSX y aun no completo su primera navegacion. Nunca por pegar
-     * la URL directo.
-     */
-    private fun canEnterMocha(tab: Tab): Boolean {
-        if (isSuperpsxHost(tab.docUrl)) return true
-        if (isMochaHost(tab.docUrl)) return true
-        return tab.openerSuperpsx && tab.firstNavPending
     }
 
     private fun onDownload(web: WebView, url: String, userAgent: String) {
@@ -859,7 +822,13 @@ class BrowserScreen(
                     note("PKG detectado: ${pkg.id} (modo ${if (pkg.mode == TransferMode.DIRECT) "directo" else "Relay"})", false)
                     showPkgDialog(pkg)
                 }.onFailure { e ->
-                    if (download.chain || download.fromActive) {
+                    if (e is UnsupportedContainer) {
+                        // RAR/ZIP/7z se descartan desde cualquier fuente, con el nombre real para
+                        // que el usuario sepa que archivo no puede instalar la consola.
+                        val source = SourcePolicy.sourceFor(download.referer ?: download.url, e.fileName)
+                        val prefix = if (source != null) "$source: " else ""
+                        note(prefix + (e.message ?: "Contenedor no soportado."), true)
+                    } else if (download.chain || download.fromActive) {
                         val text = if (e is NeedsBrowser) {
                             "La pagina todavia pide verificacion. Marca la casilla \"Verifique que es un ser humano\", " +
                                 "espera a que el boton quede habilitado y recien ahi toca Descargar."
@@ -880,11 +849,13 @@ class BrowserScreen(
         // Un solo diálogo visible: si la cadena detecta otro PKG, reemplaza al anterior en vez
         // de apilar ventanas que bloquean el navegador.
         currentDialog?.dismiss()
+        val source = SourcePolicy.sourceFor(pkg.referer ?: pkg.origin, pkg.url)
         currentDialog = showAppDialog(
             context = activity,
             title = "PKG listo para la PS4",
-            messageLines = listOf(
+            messageLines = listOfNotNull(
                 "PKG listo: ${pkg.id} (${mb} MB)",
+                source?.let { "Fuente: $it" },
                 PkgNet.modeNotice(pkg.mode)
             ),
             positiveLabel = "Enviar a PS4",
@@ -895,22 +866,6 @@ class BrowserScreen(
             },
             onNegative = { processNext() },
             onCancel = { processNext() }
-        )
-    }
-
-    private fun guard() {
-        if (closed || activity.isFinishing) return
-        active?.let { syncAddress(it.docUrl) }
-        currentDialog?.dismiss()
-        currentDialog = showAppDialog(
-            context = activity,
-            title = GUARD_TITLE,
-            messageLines = listOf(GUARD_MESSAGE),
-            positiveLabel = "Abrir SuperPSX",
-            negativeLabel = "Cancelar",
-            onPositive = { (active ?: newTab(withHome = false)).web.loadUrl(SUPERPSX_HOME) },
-            onNegative = null,
-            onCancel = null
         )
     }
 
@@ -978,6 +933,9 @@ class BrowserScreen(
         menu.addView(row("Inicio", R.drawable.ic_br_home) {
             (active ?: newTab()).web.loadUrl(homeUrl())
         })
+        menu.addView(row("Fuente: ${HomePagePolicy.sourceName(homeUrl())}", R.drawable.ic_br_star) {
+            sourceDialog()
+        })
         menu.addView(row("Página de inicio…", R.drawable.ic_br_star) {
             homeConfigDialog()
         })
@@ -1002,6 +960,31 @@ class BrowserScreen(
             isOutsideTouchable = true
         }
         popup.showAsDropDown(anchor, 0, dp(6), Gravity.END)
+    }
+
+    /** Selector de fuente: SuperPSX, PSPKG o Google. Guarda la home y navega de inmediato. */
+    private fun sourceDialog() {
+        if (closed || activity.isFinishing) return
+        currentDialog?.dismiss()
+        val current = HomePagePolicy.normalize(homeUrl())
+        val sources = listOf(
+            HomePagePolicy.DEFAULT_HOME,
+            HomePagePolicy.PSPKG_HOME,
+            HomePagePolicy.GOOGLE_HOME
+        )
+        val selected = sources.indexOfFirst { HomePagePolicy.normalize(it) == current }
+        val options = sources.map { HomePagePolicy.sourceName(it) }
+        currentDialog = showAppListDialog(
+            context = activity,
+            title = "Fuente del navegador",
+            options = options,
+            selected = selected,
+            iconRes = R.drawable.ic_br_star
+        ) { which ->
+            val home = sources[which]
+            setHome(home)
+            (active ?: newTab(withHome = false)).web.loadUrl(home)
+        }
     }
 
     /** Configuración de la página de inicio: URL propia, Google, página actual o SuperPSX. */
@@ -1128,8 +1111,6 @@ class BrowserScreen(
         var thumb: Bitmap? = null
         var docUrl: String = "about:blank"
         var lastChainUrl: String = "about:blank"   // ultima pagina SuperPSX/MoCha vista en la pestaña
-        var openerSuperpsx: Boolean = false
-        var firstNavPending: Boolean = true
     }
 
     private class Download(
@@ -1141,13 +1122,6 @@ class BrowserScreen(
     )
 
     companion object {
-        const val SUPERPSX_HOME = "https://www.superpsx.com/"
-        const val GUARD_TITLE = "Mocha solo entrega desde SuperPSX"
-        const val GUARD_MESSAGE =
-            "MoCha bloquea la descarga cuando el enlace se abre directamente.\n\n" +
-                "Entra por la ficha del juego en SuperPSX: abre el navegador, busca el juego y sigue " +
-                "la cadena SuperPSX -> pagina del juego -> MoCha -> verificacion -> Descargar."
-
         private const val MAX_TABS = 6
 
         fun isSuperpsxHost(url: String?): Boolean = ChainPolicy.isSuperpsxHost(url)

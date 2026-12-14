@@ -92,17 +92,23 @@ jobs:
             exit 1
           fi
 
-          # versionCode siempre sube: uno mas que el mayor entre el actual y el ultimo release.
-          PREV_TAG=$(git tag --list 'PKG-BRIDGE-V*' --sort=-v:refname | head -n1 || true)
-          PREV_CODE=0
-          if [ -n "${PREV_TAG:-}" ]; then
-            PREV_CODE=$(git show "${PREV_TAG}:app/build.gradle.kts" | sed -nE 's/.*versionCode *= *([0-9]+).*/\1/p' | head -n1 || true)
-            PREV_CODE=${PREV_CODE:-0}
-          fi
-          if [ "$CURRENT_CODE" -gt "$PREV_CODE" ]; then
-            CODE=$((CURRENT_CODE + 1))
+          # Si la version pedida ya esta fija en build.gradle.kts (ej. 21/1.0.6), se
+          # conserva versionCode y versionName sin subir de version.
+          if [ "$NAME" = "$CURRENT_NAME" ]; then
+            CODE="$CURRENT_CODE"
           else
-            CODE=$((PREV_CODE + 1))
+            # versionCode siempre sube: uno mas que el mayor entre el actual y el ultimo release.
+            PREV_TAG=$(git tag --list 'PKG-BRIDGE-V*' --sort=-v:refname | head -n1 || true)
+            PREV_CODE=0
+            if [ -n "${PREV_TAG:-}" ]; then
+              PREV_CODE=$(git show "${PREV_TAG}:app/build.gradle.kts" | sed -nE 's/.*versionCode *= *([0-9]+).*/\1/p' | head -n1 || true)
+              PREV_CODE=${PREV_CODE:-0}
+            fi
+            if [ "$CURRENT_CODE" -gt "$PREV_CODE" ]; then
+              CODE=$((CURRENT_CODE + 1))
+            else
+              CODE=$((PREV_CODE + 1))
+            fi
           fi
 
           TAG="PKG-BRIDGE-V${NAME}"
@@ -148,7 +154,7 @@ jobs:
           else
             NAME=$(sed -nE 's/.*versionName *= *"([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)
           fi
-          APK="PKG-BRIDGE-V${NAME}.apk"
+          APK="PKG-BRIDGE.apk"
           cp app/build/outputs/apk/release/app-release.apk "$APK"
           SIZE=$(stat -c%s "$APK")
           SHA=$(sha256sum "$APK" | cut -d' ' -f1)
@@ -165,32 +171,33 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${{ steps.version.outputs.tag }}"
-          PREV_TAG=$(git tag --list 'PKG-BRIDGE-V*' --sort=-v:refname | head -n1 || true)
-          if [ -n "${PREV_TAG:-}" ]; then
-            CHANGES=$(git log --no-merges --pretty=format:'- %s (`%h`)' "${PREV_TAG}..HEAD" | awk '!/^- chore\(release\):/ && !/(skip ci|ci skip|no ci|skip actions|actions skip)/' || true)
-            COMPARE="https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
-          else
-            CHANGES=$(git log --no-merges --pretty=format:'- %s (`%h`)' -20 | awk '!/^- chore\(release\):/ && !/(skip ci|ci skip|no ci|skip actions|actions skip)/' || true)
-            COMPARE=""
-          fi
-          if [ -z "${CHANGES:-}" ]; then
-            CHANGES="- Sin cambios de codigo en este build."
-          fi
+          NOTES_FILE=".github/release-notes/${TAG}.md"
           {
             echo "## PKG-BRIDGE V${{ steps.version.outputs.name }}"
             echo ""
-            NOTES_FILE="docs/release-notes/${TAG}.md"
             if [ -f "$NOTES_FILE" ]; then
               cat "$NOTES_FILE"
               echo ""
-            fi
-            echo "### Cambios incluidos"
-            echo ""
-            echo "${CHANGES}"
-            echo ""
-            if [ -n "$COMPARE" ]; then
-              echo "**Comparacion completa**: ${COMPARE}"
+            else
+              PREV_TAG=$(git tag --list 'PKG-BRIDGE-V*' --sort=-v:refname | head -n1 || true)
+              if [ -n "${PREV_TAG:-}" ]; then
+                CHANGES=$(git log --no-merges --pretty=format:'- %s (`%h`)' "${PREV_TAG}..HEAD" | awk '!/^- chore\(release\):/ && !/(skip ci|ci skip|no ci|skip actions|actions skip)/' || true)
+                COMPARE="https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
+              else
+                CHANGES=$(git log --no-merges --pretty=format:'- %s (`%h`)' -20 | awk '!/^- chore\(release\):/ && !/(skip ci|ci skip|no ci|skip actions|actions skip)/' || true)
+                COMPARE=""
+              fi
+              if [ -z "${CHANGES:-}" ]; then
+                CHANGES="- Sin cambios de codigo en este build."
+              fi
+              echo "### Cambios incluidos"
               echo ""
+              echo "${CHANGES}"
+              echo ""
+              if [ -n "$COMPARE" ]; then
+                echo "**Comparacion completa**: ${COMPARE}"
+                echo ""
+              fi
             fi
             echo "### APK"
             echo ""

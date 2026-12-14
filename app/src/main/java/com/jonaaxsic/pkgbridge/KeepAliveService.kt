@@ -53,7 +53,9 @@ class KeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, buildNotification())
-        return START_STICKY
+        // Sin host persistido no hay nada que mantener: si Android recrea el servicio tras
+        // matar el proceso, se quedaria una notificacion "Sin conexion activa" para siempre.
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {

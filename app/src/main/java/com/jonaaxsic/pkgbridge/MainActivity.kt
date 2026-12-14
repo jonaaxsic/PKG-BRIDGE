@@ -112,6 +112,11 @@ class MainActivity : Activity() {
     private lateinit var tvBanner: TextView
     private lateinit var ivBanner: ImageView
     private lateinit var splash: View
+    private lateinit var tvSplashCheck: TextView
+    private lateinit var updateBar: View
+    private lateinit var tvUpdateBarTitle: TextView
+    private lateinit var tvUpdateBarVersion: TextView
+    private lateinit var updateBarSpacer: View
     private lateinit var transferCard: View
     private var settings: SettingsScreen? = null
     private val bannerHide = Runnable { banner.visibility = View.GONE }
@@ -129,6 +134,12 @@ class MainActivity : Activity() {
         get() = ConnState.host
         set(v) { ConnState.host = v }
     private var sending = false
+    private var updateInfo: ReleaseInfo? = null   // ultima version vista en el arranque
+    private var updateBarHandled = false          // ya se inicio la descarga en esta sesion
+    private var startupCheckFinished = false
+    private var startupCheckTimedOut = false
+    private var splashMinShown = false
+    private var splashClosed = false
     private var web: WebView? = null
     private val popups = mutableListOf<WebView>()   // pestañas de anuncios (ocultas)
     @Volatile private var referer: String? = null   // página desde la que se capturó la descarga
@@ -144,8 +155,7 @@ class MainActivity : Activity() {
     @Volatile private var resolveGen = 0            // identifica la preparación vigente
     @Volatile private var autoSend = false          // enviar en cuanto el enlace quede listo
     private val resolveRunnable = Runnable { resolve() }
-    private var browser: BrowserScreen? = null      // navegador SuperPSX/MoCha (pantalla completa)
-    private var mochaGuardShowing = false           // evita apilar el aviso de MoCha
+    private var browser: BrowserScreen? = null      // navegador libre con pestañas (SuperPSX/PSPKG)
     private var suppressResolve = false             // no re-preparar al escribir un enlace ya validado
 
     /** Mismo User-Agent en el WebView y en las descargas: cf_clearance de Cloudflare va atado a él. */
@@ -195,6 +205,11 @@ class MainActivity : Activity() {
         tvBanner = findViewById(R.id.tvBanner)
         ivBanner = findViewById(R.id.ivBanner)
         splash = findViewById(R.id.splash)
+        tvSplashCheck = findViewById(R.id.tvSplashCheck)
+        updateBar = findViewById(R.id.updateBar)
+        tvUpdateBarTitle = findViewById(R.id.tvUpdateBarTitle)
+        tvUpdateBarVersion = findViewById(R.id.tvUpdateBarVersion)
+        updateBarSpacer = findViewById(R.id.updateBarSpacer)
         transferCard = findViewById(R.id.transferCard)
         prefs = BrowserPreferences(this)
         settings = SettingsScreen(
@@ -266,6 +281,8 @@ class MainActivity : Activity() {
             settingsBadge.visibility = View.GONE
             settings?.open()
         }
+        findViewById<View>(R.id.btnUpdateBarAction).setOnClickListener { startUpdateFromBar() }
+        findViewById<View>(R.id.btnUpdateBarClose).setOnClickListener { dismissUpdateBar() }
         findViewById<View>(R.id.btnBannerClose).setOnClickListener { hideBanner() }
         btnQueueAdd.setOnClickListener { enqueueCurrent() }
         btnQueueClear.setOnClickListener {
@@ -311,16 +328,37 @@ class MainActivity : Activity() {
         renderQueue()
         shared(intent)
 
-        // Splash corto: la app ya esta lista; solo cubre el primer dibujado.
+        // Splash: cubre el primer dibujado y muestra el resultado del chequeo de version.
+        // Se espera al chequeo como maximo 2.6 s; una red lenta no bloquea el arranque.
         splash.postDelayed({
-            if (isFinishing) return@postDelayed
-            splash.animate()
-                .alpha(0f)
-                .setDuration(220)
-                .withEndAction { splash.visibility = View.GONE }
-                .start()
+            splashMinShown = true
+            maybeCloseSplash()
         }, 700)
-        checkUpdatesSilently()
+        splash.postDelayed({
+            startupCheckTimedOut = true
+            maybeCloseSplash()
+        }, 2600)
+        checkUpdatesOnStart()
+    }
+
+    /** Cierra el splash cuando ya se dibujo y el chequeo termino (o vencio su tiempo). */
+    private fun maybeCloseSplash() {
+        if (splashClosed || !splashMinShown) return
+        if (!startupCheckFinished && !startupCheckTimedOut) return
+        splashClosed = true
+        splash.animate()
+            .alpha(0f)
+            .setDuration(220)
+            .withEndAction {
+                splash.visibility = View.GONE
+                // Tutorial de primer uso: solo la primera vez, nunca encima del splash
+                // ni durante una conexion en curso.
+                if (!isFinishing && conn == Conn.OFF && Onboarding.shouldShow(this@MainActivity)) {
+                    Onboarding.show(this@MainActivity)
+                }
+                refreshUpdateBar()
+            }
+            .start()
     }
 
     // ───────────────────────── Interfaz ─────────────────────────
@@ -380,6 +418,7 @@ class MainActivity : Activity() {
         etIp.alpha = if (conn == Conn.OFF) 1f else 0.7f
         browser?.refreshConn()
         refreshSend()
+        refreshUpdateBar()
     }
 
     private fun refreshSend() {
@@ -394,16 +433,13 @@ class MainActivity : Activity() {
     private fun setSending(value: Boolean) {
         sending = value
         refreshSend()
+        refreshUpdateBar()
     }
 
     private fun enqueueCurrent() {
         val link = etUrl.text.toString().trim()
         if (!link.startsWith("http")) {
             say("Pega primero el enlace del PKG.", Tone.ERROR)
-            return
-        }
-        if (BrowserScreen.isMochaHost(link)) {
-            offerSuperpsx()
             return
         }
         if (ConnState.queue.contains(link)) {
@@ -510,29 +546,91 @@ class MainActivity : Activity() {
         tvMode.visibility = View.GONE
     }
 
-    /** Comprueba una vez al dia si hay una version nueva; no interrumpe al usuario. */
-    private fun checkUpdatesSilently() {
-        val p = getSharedPreferences("updates", MODE_PRIVATE)
-        val last = p.getLong("lastCheck", 0L)
-        if (System.currentTimeMillis() - last < 24 * 60 * 60 * 1000L) return
+    /**
+     * Comprueba la version una vez por arranque en frio. Los tiempos son cortos para no retener
+     * el splash; si la red no responde, la app arranca igual y Configuracion queda disponible.
+     */
+    private fun checkUpdatesOnStart() {
         Thread {
-            val info = UpdateChecker.fetch() ?: return@Thread
-            UpdateCenter.store(info)
-            p.edit()
-                .putLong("lastCheck", System.currentTimeMillis())
-                .putString("latestVersion", info.version)
-                .apply()
-            val current = try {
-                packageManager.getPackageInfo(packageName, 0).versionName ?: ""
-            } catch (e: Exception) {
-                ""
-            }
-            if (UpdateChecker.isNewer(info.version, current)) {
-                runOnUiThread {
-                    if (!isFinishing) settingsBadge.visibility = View.VISIBLE
+            val info = UpdateChecker.fetch(connectTimeoutMs = 1800, readTimeoutMs = 2200)
+            val current = versionName()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                startupCheckFinished = true
+                if (info == null) {
+                    tvSplashCheck.text = "No se pudo comprobar · Podés revisar en Configuración"
+                } else {
+                    updateInfo = info
+                    UpdateCenter.store(info)
+                    getSharedPreferences("updates", MODE_PRIVATE).edit()
+                        .putLong("lastCheck", System.currentTimeMillis())
+                        .putString("latestVersion", info.version)
+                        .apply()
+                    val newer = UpdateChecker.isNewer(info.version, current)
+                    tvSplashCheck.text = if (newer) {
+                        "Nueva versión ${info.version} disponible"
+                    } else {
+                        "Estás al día (V$current)"
+                    }
+                    if (newer) {
+                        settingsBadge.visibility = View.VISIBLE
+                        if (info.apkUrl == null) {
+                            say("Nueva versión ${info.version} disponible · Configuración.")
+                        }
+                    }
                 }
+                maybeCloseSplash()
+                refreshUpdateBar()
             }
         }.start()
+    }
+
+    /** Muestra u oculta el aviso flotante de actualizacion segun la version y el estado. */
+    private fun refreshUpdateBar() {
+        if (!::updateBar.isInitialized) return
+        val info = updateInfo
+        val current = versionName()
+        val dismissed = getSharedPreferences("updates", MODE_PRIVATE)
+            .getString("dismissedVersion", null)
+        val busy = sending || conn == Conn.BUSY || web != null || browser?.isOpen == true
+        val show = info != null && !updateBarHandled && UpdateBarPolicy.shouldShow(
+            current = current,
+            latest = info.version,
+            hasApk = info.apkUrl != null,
+            dismissedVersion = dismissed,
+            busy = busy
+        )
+        updateBar.visibility = if (show) View.VISIBLE else View.GONE
+        updateBarSpacer.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            val rel = info ?: return
+            tvUpdateBarTitle.text = "Nueva versión disponible"
+            tvUpdateBarVersion.text = "V$current → V${rel.version}"
+        }
+    }
+
+    /** Descarga la actualizacion desde el aviso, con el mismo flujo de Configuracion. */
+    private fun startUpdateFromBar() {
+        val info = updateInfo ?: return
+        if (settings?.startUpdate(info) == true) {
+            updateBarHandled = true
+            refreshUpdateBar()
+        }
+    }
+
+    /** Descarta el aviso solo para esta version; vuelve si aparece una mas nueva. */
+    private fun dismissUpdateBar() {
+        val info = updateInfo ?: return
+        getSharedPreferences("updates", MODE_PRIVATE).edit()
+            .putString("dismissedVersion", info.version)
+            .apply()
+        refreshUpdateBar()
+    }
+
+    private fun versionName(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    } catch (e: Exception) {
+        ""
     }
 
     private fun updateProgress(pct: Int) {
@@ -689,6 +787,11 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    /** true si la PS4 tiene una tarea en vuelo: enviando, aceptada, descargando o sin confirmar. */
+    private fun transferInFlight(): Boolean = ConnState.tasks.values.any {
+        TaskStatus.isInFlight(it.status)
+    }
+
     /**
      * Reintento manual de la conexión desde el aviso "Sin verificar". Lo pidió el usuario, así
      * que aquí sí se puede recargar el payload; si falla, no borra la conexión ni cierra el
@@ -707,6 +810,16 @@ class MainActivity : Activity() {
             say(
                 "Hay una descarga por Relay en curso. Reconectar puede reiniciar el payload; " +
                     "espera a que termine.",
+                Tone.INFO
+            )
+            return
+        }
+        if (transferInFlight()) {
+            // Tambien en modo Directo: `sending` se limpia al aceptar la tarea, pero la PS4
+            // sigue descargando. Recargar el payload perderia el task_id que sigue `watch()`.
+            say(
+                "Hay una descarga en curso en la PS4. Reconectar reiniciaría el seguimiento; " +
+                    "espera a que termine o toca Desconectar.",
                 Tone.INFO
             )
             return
@@ -789,19 +902,6 @@ class MainActivity : Activity() {
             say("Pega el enlace del PKG.", Tone.ERROR)
             return
         }
-        // MoCha no es un punto de entrada: solo entrega el archivo dentro de la cadena de SuperPSX.
-        if (!fromBrowser && BrowserScreen.isMochaHost(link)) {
-            resolveGen += 1
-            resolving = false
-            autoSend = false
-            resolved = null
-            refreshSend()
-            hideMode()
-            resetProgressUi()
-            say("MoCha solo entrega el archivo cuando vienes desde SuperPSX. Entra por la ficha del juego en el navegador.", Tone.ERROR)
-            offerSuperpsx()
-            return
-        }
         if (!fromBrowser) referer = null
         resolveGen += 1
         val gen = resolveGen
@@ -860,14 +960,31 @@ class MainActivity : Activity() {
                                 "Vuelve a la página, completa la verificación y toca Descargar otra vez.",
                             Tone.ERROR
                         )
-                    } else if (BrowserScreen.isSuperpsxHost(link)) {
-                        // Las páginas de SuperPSX se abren en el navegador de la cadena, con pestañas.
+                    } else if (BrowserScreen.isSuperpsxHost(link) || HomePagePolicy.isPspkgHost(link)) {
+                        // SuperPSX y PSPKG se abren en el navegador con pestañas y selector de fuente.
                         autoSend = false
-                        say("Es una página de SuperPSX. Continúa en el navegador…")
+                        say("Es una página. Continúa en el navegador…")
                         openBrowser(link)
                     } else {
                         browse(link)
                     }
+                }
+            } catch (e: UnsupportedContainer) {
+                runOnUiThread {
+                    if (discardIfStale(gen)) return@runOnUiThread
+                    resolving = false
+                    autoSend = false
+                    refreshSend()
+                    // Un RAR/ZIP/7z tomado de la cola no puede quedarse esperando: se retira para
+                    // que el siguiente PKG no quede bloqueado detras de un archivo no instalable.
+                    val field = etUrl.text.toString().trim()
+                    if (ConnState.queue.remove(link) || ConnState.queue.remove(field)) {
+                        ConnState.persist(this)
+                        renderQueue()
+                    }
+                    val source = SourcePolicy.sourceFor(link, e.fileName)
+                    val prefix = if (source != null) "$source: " else ""
+                    say(prefix + (e.message ?: "Contenedor no soportado."), Tone.ERROR)
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -1311,16 +1428,7 @@ class MainActivity : Activity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 // Bloquea intent://, market://, etc. que usan los anuncios para sacar al usuario de la app
                 val scheme = request.url.scheme ?: return true
-                if (scheme != "http" && scheme != "https" && scheme != "about" && scheme != "blob") return true
-                // MoCha solo se entrega dentro de la cadena de SuperPSX; aqui no se inventa Referer.
-                if (request.isForMainFrame &&
-                    BrowserScreen.isMochaHost(request.url.toString()) &&
-                    !BrowserScreen.isSuperpsxHost(view.url)
-                ) {
-                    say("MoCha solo entrega el archivo dentro del navegador de SuperPSX.", Tone.ERROR)
-                    return true
-                }
-                return false
+                return scheme != "http" && scheme != "https" && scheme != "about" && scheme != "blob"
             }
         }
         w.webChromeClient = object : WebChromeClient() {
@@ -1372,18 +1480,27 @@ class MainActivity : Activity() {
         validating = true
         if (ref != null) referer = ref
         Thread {
-            val ok = try { inspect(dl); true } catch (e: Exception) { false }
+            val failure = try { inspect(dl); null } catch (e: Exception) { e }
             runOnUiThread {
                 validating = false
-                if (ok) {
+                if (failure == null) {
                     captured = true
                     closeWeb()
                     resolve(fromBrowser = true, linkOverride = dl)
                 } else {
-                    if (fromMain) say(
-                        "Ese enlace no era el PKG (o pidió verificación). Toca Descargar otra vez.",
-                        Tone.ERROR
-                    )
+                    if (failure is UnsupportedContainer) {
+                        // RAR/ZIP/7z desde cualquier pagina: se sale del WebView interno para
+                        // que el aviso con el nombre real y la fuente quede visible en el home.
+                        val source = SourcePolicy.sourceFor(ref ?: dl, failure.fileName)
+                        val prefix = if (source != null) "$source: " else ""
+                        closeWeb()
+                        say(prefix + (failure.message ?: "Contenedor no soportado."), Tone.ERROR)
+                    } else if (fromMain) {
+                        say(
+                            "Ese enlace no era el PKG (o pidió verificación). Toca Descargar otra vez.",
+                            Tone.ERROR
+                        )
+                    }
                     val next = pendingDl
                     val nextMain = pendingMain
                     val nextRef = pendingRef
@@ -1447,6 +1564,7 @@ class MainActivity : Activity() {
         setContentView(root) // vuelve al formulario, que conserva lo escrito
         w.post { w.destroy() }
         popups.toList().forEach { dropPopup(it) }
+        refreshUpdateBar()
     }
 
     // ───────────────────────── Navegador SuperPSX / MoCha ─────────────────────────
@@ -1512,25 +1630,6 @@ class MainActivity : Activity() {
                 else -> say("PKG listo: ${pkg.id} ($mb MB). $mode Conecta con la PS4 y toca Enviar a PS4.", Tone.OK)
             }
         }
-    }
-
-    /** Explica por que MoCha no se abre directo y ofrece entrar por SuperPSX. */
-    private fun offerSuperpsx() {
-        if (mochaGuardShowing || isFinishing) return
-        mochaGuardShowing = true
-        showAppDialog(
-            context = this,
-            title = BrowserScreen.GUARD_TITLE,
-            messageLines = listOf(BrowserScreen.GUARD_MESSAGE),
-            positiveLabel = "Abrir navegador",
-            negativeLabel = "Cancelar",
-            onPositive = {
-                mochaGuardShowing = false
-                openBrowser(BrowserScreen.SUPERPSX_HOME)
-            },
-            onNegative = { mochaGuardShowing = false },
-            onCancel = { mochaGuardShowing = false }
-        )
     }
 
     @Deprecated("Deprecated in Java")
@@ -1621,6 +1720,10 @@ class MainActivity : Activity() {
             render()
             say("Conectado con $host.")
             verifyConnection()
+        } else {
+            // Una notificación permanente no debe sobrevivir a una conexión que ya no existe
+            // (servicio recreado por el sistema sin host persistido).
+            KeepAliveService.stop(this)
         }
         // La cola se restaura también sin conexión: el usuario puede revisarla o vaciarla.
         renderQueue()

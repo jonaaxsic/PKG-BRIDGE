@@ -9,3 +9,7 @@ keystore.properties
 .atl/
 .idea/
 .kotlin/
+# Metodología ODD local: no forma parte de la app
+odd/
+# Documentación local (provenance, notes): no forma parte de la app
+docs/

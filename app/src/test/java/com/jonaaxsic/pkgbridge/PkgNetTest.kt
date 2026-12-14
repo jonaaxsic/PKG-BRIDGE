@@ -338,6 +338,58 @@ class PkgNetTest {
         )
     }
 
+    @Test
+    fun `inspect rejects rar4 and rar5 with the real file name`() {
+        val rar4 = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00) + ByteArray(32)
+        server.handler = {
+            Res(
+                206,
+                mapOf(
+                    "Content-Range" to "bytes 0-1079/1000",
+                    "Content-Disposition" to "attachment; filename=\"GTA.IV.[PSPKG.com].rar\""
+                ),
+                rar4
+            )
+        }
+
+        val error = assertThrows(UnsupportedContainer::class.java) {
+            PkgNet.inspect("${server.base}/descarga", "https://pspkg.com/ps4/x.html", "UA") { null }
+        }
+
+        assertEquals("RAR", error.kind)
+        assertEquals("GTA.IV.[PSPKG.com].rar", error.fileName)
+        assertTrue(error.message!!.contains("no instala"))
+    }
+
+    @Test
+    fun `inspect rejects rar5 even when the server omits the size`() {
+        val rar5 = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00) + ByteArray(16)
+        server.handler = { Res(200, body = rar5) }
+
+        val error = assertThrows(UnsupportedContainer::class.java) {
+            PkgNet.inspect("${server.base}/GTA.IV.%5BPSPKG.com%5D.rar", null, "UA") { null }
+        }
+        assertEquals("RAR", error.kind)
+        assertEquals("GTA.IV.[PSPKG.com].rar", error.fileName)
+    }
+
+    @Test
+    fun `inspect rejects zip and 7z containers`() {
+        val cases = listOf(
+            "ZIP" to byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(16),
+            "7z" to byteArrayOf(
+                0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C
+            ) + ByteArray(16)
+        )
+        cases.forEach { (kind, body) ->
+            server.handler = { Res(200, body = body) }
+            val error = assertThrows(UnsupportedContainer::class.java) {
+                PkgNet.inspect("${server.base}/archivo", null, "UA") { null }
+            }
+            assertEquals(kind, error.kind)
+        }
+    }
+
     /** Cabecera PKG sintetica con el mismo layout que lee `inspect()`: magic, id, tipo, patch y tamano declarado. */
     private fun pkgHeader(
         id: String,

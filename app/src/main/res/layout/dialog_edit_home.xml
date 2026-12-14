@@ -47,7 +47,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="14dp"
         android:background="@drawable/bg_field"
-        android:hint="https://www.superpsx.com/"
+        android:hint="https://www.superpsx.com/ o https://pspkg.com/ps4/"
         android:inputType="textUri"
         android:maxLines="1"
         android:padding="14dp"

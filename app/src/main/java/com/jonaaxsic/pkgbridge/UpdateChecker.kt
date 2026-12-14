@@ -100,13 +100,16 @@ object UpdateChecker {
         null
     }
 
-    /** Bloqueante: llamar desde un hilo de fondo. */
-    fun fetch(): ReleaseInfo? {
+    /**
+     * Bloqueante: llamar desde un hilo de fondo. Los tiempos se pueden acortar para el chequeo
+     * del arranque, que no debe retener el splash.
+     */
+    fun fetch(connectTimeoutMs: Int = 8000, readTimeoutMs: Int = 12000): ReleaseInfo? {
         var c: HttpURLConnection? = null
         return try {
             c = URL(API).openConnection() as HttpURLConnection
-            c.connectTimeout = 8000
-            c.readTimeout = 12000
+            c.connectTimeout = connectTimeoutMs
+            c.readTimeout = readTimeoutMs
             c.setRequestProperty("Accept", "application/vnd.github+json")
             c.setRequestProperty("User-Agent", "PKG-BRIDGE-Android")
             if (c.responseCode != 200) {
@@ -123,6 +126,28 @@ object UpdateChecker {
     }
 }
 
+/**
+ * Decide si el aviso flotante de actualizacion debe verse en el home. La X descarta solo la
+ * version concreta: si mas adelante aparece otra, el aviso vuelve. Nunca tapa una transferencia
+ * ni el navegador.
+ */
+object UpdateBarPolicy {
+
+    fun shouldShow(
+        current: String,
+        latest: String?,
+        hasApk: Boolean,
+        dismissedVersion: String?,
+        busy: Boolean
+    ): Boolean {
+        if (busy) return false
+        if (!UpdateChecker.shouldOfferUpdate(current, latest, hasApk)) return false
+        val latestKey = UpdateChecker.normalizeVersion(latest)
+        val dismissedKey = UpdateChecker.normalizeVersion(dismissedVersion)
+        return latestKey.isNotEmpty() && latestKey != dismissedKey
+    }
+}
+
 /** Descarga e instala el APK de una release con DownloadManager (sin permisos de almacenamiento). */
 object ReleaseDownloader {
 
@@ -130,7 +155,7 @@ object ReleaseDownloader {
         val url = release.apkUrl ?: return null
         val name = release.apkName.ifBlank { "PKG-BRIDGE-V${release.version}.apk" }
         val request = DownloadManager.Request(Uri.parse(url))
-            .setTitle("PKG BRIDGE V${release.version}")
+            .setTitle("PKG BRIDGE")
             .setDescription("Descargando la última versión")
             .setMimeType("application/vnd.android.package-archive")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
