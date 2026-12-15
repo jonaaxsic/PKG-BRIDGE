@@ -244,6 +244,33 @@ class PkgNetTest {
     }
 
     @Test
+    fun `inspect espera el retry-after una sola vez y reintenta`() {
+        val intentos = java.util.concurrent.atomic.AtomicInteger(0)
+        server.handler = { _ ->
+            if (intentos.incrementAndGet() == 1) {
+                Res(429, mapOf("Retry-After" to "1"), "{}".toByteArray())
+            } else {
+                Res(206, mapOf("Content-Range" to "bytes 0-1079/1000"), pkgHeader("CUSA18740", 0, false))
+            }
+        }
+
+        val pkg = PkgNet.inspect("${server.base}/juego.pkg", null, "UA") { null }
+
+        assertEquals(1000, pkg.size)
+        assertEquals("CUSA18740", pkg.id)
+        assertTrue("debieron existir al menos 2 intentos", intentos.get() >= 2)
+    }
+
+    @Test
+    fun `retryAfterMs respeta el header y lo capa en 90 segundos`() {
+        assertEquals(1000L, PkgNet.retryAfterMs("1"))
+        assertEquals(90_000L, PkgNet.retryAfterMs("600"))
+        assertEquals(0L, PkgNet.retryAfterMs(null))
+        assertEquals(0L, PkgNet.retryAfterMs("abc"))
+        assertEquals(0L, PkgNet.retryAfterMs("-5"))
+    }
+
+    @Test
     fun `probeDirect rejects a challenge`() {
         server.handler = {
             Res(403, mapOf("Content-Type" to "text/html; charset=UTF-8"), "<html>cloudflare</html>".toByteArray())

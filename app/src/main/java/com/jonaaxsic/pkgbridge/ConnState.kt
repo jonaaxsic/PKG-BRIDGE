@@ -75,6 +75,8 @@ object ConnState {
             .putBoolean("pkg_patch", p?.patch ?: false)
             .putString("pkg_referer", p?.referer ?: "")
             .putString("pkg_ua", p?.ua ?: "")
+            .putLong("pkg_expires", p?.expiresAtSec ?: 0L)
+            .putString("pkg_warn", p?.hostWarning ?: "")
             .putString("tasks", tasks.values.joinToString("\n") { "${it.key}|${it.status}|${it.taskId}|${it.updatedAt}|${if (it.direct) 1 else 0}" })
             .apply()
     }
@@ -117,7 +119,9 @@ object ConnState {
                 type = s.getString("pkg_type", "") ?: "PS4GD",
                 patch = s.getBoolean("pkg_patch", false),
                 referer = s.getString("pkg_referer", "")?.takeIf { it.isNotEmpty() },
-                ua = s.getString("pkg_ua", "")?.takeIf { it.isNotEmpty() }
+                ua = s.getString("pkg_ua", "")?.takeIf { it.isNotEmpty() },
+                expiresAtSec = s.getLong("pkg_expires", 0L).takeIf { it > 0 },
+                hostWarning = s.getString("pkg_warn", "")?.takeIf { it.isNotEmpty() }
             )
         } else null
         return if (h.isNotEmpty()) {

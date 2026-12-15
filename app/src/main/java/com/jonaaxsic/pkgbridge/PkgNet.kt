@@ -6,6 +6,9 @@ import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
 import java.nio.ByteBuffer
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 /**
  * Logica de red del puente, sin dependencias de Android para poder probarla en la JVM.
@@ -75,11 +78,97 @@ object PkgNet {
     }
 
     /**
+     * Largo maximo de la URL que acepta el payload en modo directo: copia la URL en
+     * `content_url[256]` (con terminador), asi que 255 caracteres es el limite util. Una URL
+     * firmada mas larga (rootz/R2 mide ~979) llega truncada y BGFT responde 0x80990033.
+     * Se mide sobre `ps4DirectUrl`, la cadena exacta que se entrega a la consola.
+     */
+    const val MAX_DIRECT_URL_LENGTH = 255
+
+    fun directUrlTooLong(link: String): Boolean =
+        ps4DirectUrl(link).length > MAX_DIRECT_URL_LENGTH
+
+    /**
      * Modo que vera el usuario. Se deriva de la misma condicion que usa el envio real:
-     * el sondeo sin Referer/cookies (lo que tendra la PS4) y la extension del path.
+     * el sondeo sin Referer/cookies (lo que tendra la PS4), la extension del path y el largo.
      */
     fun modeFor(link: String, directProbe: Boolean): TransferMode =
-        if (directProbe && directPathAllowed(link)) TransferMode.DIRECT else TransferMode.RELAY
+        if (directProbe && directPathAllowed(link) && !directUrlTooLong(link)) {
+            TransferMode.DIRECT
+        } else {
+            TransferMode.RELAY
+        }
+
+    /**
+     * Caducidad de un enlace firmado, en segundos epoch. MoCha usa `expires=<epoch>`; las
+     * firmas S3/R2 usan `X-Amz-Date` (UTC) + `X-Amz-Expires` (segundos). Null si no hay una
+     * caducidad legible: muchos enlaces no caducan y no hay nada que avisar.
+     */
+    fun linkExpiryEpochSec(url: String): Long? {
+        val query = url.substringAfter('?', "").substringBefore('#')
+        if (query.isEmpty()) return null
+        val params = query.split('&').mapNotNull { part ->
+            val i = part.indexOf('=')
+            if (i <= 0) null else part.substring(0, i).lowercase() to part.substring(i + 1)
+        }.toMap()
+        params["expires"]?.toLongOrNull()?.let { return it }
+        val date = params["x-amz-date"] ?: return null
+        val expiresIn = params["x-amz-expires"]?.toLongOrNull() ?: return null
+        return try {
+            LocalDateTime.parse(date, AMZ_DATE_FORMATTER).toEpochSecond(ZoneOffset.UTC) + expiresIn
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Etiqueta corta de caducidad relativa a [nowSec], o null si no hay caducidad. */
+    fun expiryLabel(expiresAtSec: Long?, nowSec: Long): String? {
+        if (expiresAtSec == null) return null
+        val diff = expiresAtSec - nowSec
+        return when {
+            diff < 0 -> "El enlace ya caducó"
+            diff < 3600 -> "Caduca en ${maxOf(1L, diff / 60)} min"
+            diff < 86400 -> "Caduca en ${diff / 3600} h ${(diff % 3600) / 60} min"
+            else -> {
+                val days = diff / 86400
+                if (days == 1L) "Caduca en 1 día" else "Caduca en $days días"
+            }
+        }
+    }
+
+    /** Esperas del header Retry-After (segundos), capadas para no colgar la preparacion. */
+    fun retryAfterMs(header: String?, capMs: Long = 90_000L): Long {
+        val sec = header?.trim()?.toLongOrNull() ?: return 0L
+        if (sec <= 0) return 0L
+        return minOf(sec * 1000, capMs)
+    }
+
+    /**
+     * Aviso previo al envio para hosts cuyo enlace tiene un problema conocido que el usuario
+     * debe saber antes de gastar el enlace: sesion (gofile), sin reanudacion (1fichier) o firma
+     * demasiado larga para el modo directo (rootz/R2). Se revisan el enlace original y el final.
+     */
+    fun hostWarning(vararg urls: String?): String? {
+        val hosts = urls.mapNotNull { u ->
+            try {
+                URI(u).host?.lowercase()
+            } catch (e: Exception) {
+                null
+            }
+        }
+        fun anyHost(pred: (String) -> Boolean): Boolean = hosts.any(pred)
+        return when {
+            anyHost { it.contains("gofile") } ->
+                "Gofile necesita tu sesión: se enviará por Relay. " +
+                    "Si la sesión caduca a mitad de camino, abre el enlace de nuevo."
+            anyHost { it.contains("1fichier") } ->
+                "1fichier no permite reanudar la descarga: si se corta, empieza de cero. " +
+                    "Puede tener una larga espera gratuita."
+            anyHost { it.contains("rootz") || it.endsWith("r2.cloudflarestorage.com") } ->
+                "Este enlace firmado es muy largo para el modo directo: se enviará por Relay."
+            else -> null
+        }
+    }
 
     fun modeNotice(mode: TransferMode): String = if (mode == TransferMode.DIRECT) {
         "Modo directo: la PS4 descarga sola; podés cerrar la app."
@@ -198,6 +287,7 @@ object PkgNet {
         link: String,
         ref: String?,
         agent: String,
+        retryAfterOnce: Boolean = true,
         cookies: (String) -> String? = { null }
     ): Pkg {
         val c = open(link, "bytes=0-1079", ref, agent, cookies = cookies)
@@ -215,8 +305,20 @@ object PkgNet {
                 )
             }
             if (code == 429 || code == 503) {
+                // rootz limita por IP y pide la espera con Retry-After: se respeta UNA vez
+                // (capada) y se reintenta; sin header o tras el reintento se informa y se corta.
+                val waitMs = retryAfterMs(c.getHeaderField("Retry-After"))
+                if (retryAfterOnce && waitMs > 0) {
+                    try {
+                        Thread.sleep(waitMs)
+                    } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                    return inspect(link, ref, agent, retryAfterOnce = false, cookies = cookies)
+                }
+                val espera = if (waitMs > 0) " El servidor pide esperar ${waitMs / 1000} s." else ""
                 throw IllegalStateException(
-                    "El servidor esta limitando las descargas (HTTP $code). Espera un momento y reintenta."
+                    "El servidor esta limitando las descargas (HTTP $code). Espera un momento y reintenta.$espera"
                 )
             }
             if (code != 206 && code != 200) {
@@ -264,7 +366,9 @@ object PkgNet {
                 ref,
                 agent,
                 modeFor(finalUrl, direct),
-                headerSize
+                headerSize,
+                expiresAtSec = linkExpiryEpochSec(finalUrl),
+                hostWarning = hostWarning(link, finalUrl)
             )
         } finally {
             c.disconnect()
@@ -310,6 +414,9 @@ object PkgNet {
             raw
         }
     }
+
+    private val AMZ_DATE_FORMATTER: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
 
     private const val HEADER_BYTES = 1080
     private const val HEADER_SIZE_OFFSET = 0x430

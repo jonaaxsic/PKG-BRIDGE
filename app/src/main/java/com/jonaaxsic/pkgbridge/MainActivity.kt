@@ -56,7 +56,9 @@ class Pkg(
     val referer: String? = null,  // pagina real que entrego la descarga (MoCha, etc.)
     val ua: String? = null,       // User-Agent con el que se capturo el enlace
     var mode: TransferMode = TransferMode.RELAY,  // modo real que se avisa al usuario
-    val headerSize: Long? = null  // tamano declarado en la cabecera PKG (0x430), si se pudo leer
+    val headerSize: Long? = null,  // tamano declarado en la cabecera PKG (0x430), si se pudo leer
+    val expiresAtSec: Long? = null,  // caducidad del enlace firmado (epoch s), si trae una
+    val hostWarning: String? = null  // aviso previo del host (sesion, sin reanudar, firma larga)
 )
 
 class NeedsBrowser : Exception()
@@ -98,6 +100,7 @@ class MainActivity : Activity() {
     private lateinit var statusBox: View
     private lateinit var ivStatus: ImageView
     private lateinit var tvStatus: TextView
+    private lateinit var btnRetry: View
     private lateinit var btnBrowser: View
     private lateinit var btnTransfers: View
     private lateinit var btnSettings: View
@@ -191,6 +194,7 @@ class MainActivity : Activity() {
         statusBox = findViewById(R.id.statusBox)
         ivStatus = findViewById(R.id.ivStatus)
         tvStatus = findViewById(R.id.tvStatus)
+        btnRetry = findViewById(R.id.btnRetry)
         btnBrowser = findViewById(R.id.btnBrowser)
         btnTransfers = findViewById(R.id.btnTransfers)
         btnSettings = findViewById(R.id.btnSettings)
@@ -322,6 +326,10 @@ class MainActivity : Activity() {
             if (action == EditorInfo.IME_ACTION_DONE) { resolve(); true } else false
         }
         btnSend.setOnClickListener { send() }
+        btnRetry.setOnClickListener {
+            btnRetry.visibility = View.GONE
+            send()
+        }
 
         render()
         say("Ingresa la IP del payload de tu PS4, activa el PayLoader en GoldHEN y toca Conectar.")
@@ -520,6 +528,17 @@ class MainActivity : Activity() {
         if (tone == Tone.OK) banner.postDelayed(bannerHide, 5000)
     }
 
+    /** Boton de reintento manual tras un error de BGFT que el usuario debe resolver a mano. */
+    private fun showRetry() {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) btnRetry.visibility = View.VISIBLE
+        }
+    }
+
+    private fun hideRetry() {
+        runOnUiThread { btnRetry.visibility = View.GONE }
+    }
+
     private fun hideBanner() {
         banner.removeCallbacks(bannerHide)
         banner.visibility = View.GONE
@@ -539,7 +558,21 @@ class MainActivity : Activity() {
         tvMode.visibility = View.VISIBLE
         tvMode.setBackgroundResource(if (relay) R.drawable.bg_mode_relay else R.drawable.bg_mode_direct)
         ivMode.setColorFilter(getColor(if (relay) R.color.mode_relay else R.color.mode_direct))
-        tvModeText.text = PkgNet.modeNotice(pkg.mode)
+        // Caducidad del enlace, aviso del host y motivo de Relay por largo: todo lo que el
+        // usuario necesita saber antes de gastar el enlace, en la misma pildora.
+        val extra = buildString {
+            PkgNet.expiryLabel(pkg.expiresAtSec, System.currentTimeMillis() / 1000)?.let {
+                append("\n"); append(it)
+            }
+            pkg.hostWarning?.let {
+                append("\n"); append(it)
+            }
+            if (relay && PkgNet.directUrlTooLong(pkg.url)) {
+                append("\n")
+                append("El enlace supera el largo que la consola acepta en modo directo: por eso va por Relay.")
+            }
+        }
+        tvModeText.text = PkgNet.modeNotice(pkg.mode) + extra
     }
 
     private fun hideMode() {
@@ -1052,6 +1085,7 @@ class MainActivity : Activity() {
             }
         }
         setSending(true)
+        hideRetry()
         resetProgressUi()
         run += 1
         val mine = run
@@ -1089,16 +1123,24 @@ class MainActivity : Activity() {
                 if (mine != run) return@Thread
                 // La PS4 valida la extension del path: un enlace publico sin .pkg (S3
                 // presignado) responde bien al sondeo pero BGFT lo rechaza con 0x80990033.
-                // Ese enlace solo puede ir por el relay, que si sirve un path .pkg.
-                val direct = probe && PkgNet.directPathAllowed(pkg.url)
+                // Ese enlace solo puede ir por el relay, que si sirve un path .pkg. Lo mismo
+                // con una URL firmada de mas de 255 caracteres (rootz/R2): el payload la
+                // trunca y BGFT la rechaza igual. modeFor reune las tres condiciones.
                 // El modo avisado al usuario es el que de verdad se va a usar.
                 pkg.mode = PkgNet.modeFor(pkg.url, probe)
+                val direct = pkg.mode == TransferMode.DIRECT
                 runOnUiThread { if (!isFinishing) showMode(pkg) }
                 if (probe && !direct) {
-                    say(
-                        "La consola exige que la URL termine en .pkg: este enlace se enviará por el puente.",
-                        Tone.INFO
-                    )
+                    val motivo = when {
+                        !PkgNet.directPathAllowed(pkg.url) ->
+                            "La consola exige que la URL termine en .pkg: este enlace se enviará por el puente."
+                        PkgNet.directUrlTooLong(pkg.url) ->
+                            "El enlace es demasiado largo para la descarga directa (máx. 255 caracteres): " +
+                                "se enviará por el puente (Relay)."
+                        else ->
+                            "Este enlace no puede ir directo: se enviará por el puente."
+                    }
+                    say(motivo, Tone.INFO)
                 }
                 val urlToSend = if (direct) {
                     ConnState.relaySession?.stop()
@@ -1169,7 +1211,8 @@ class MainActivity : Activity() {
                         ConnState.persist(this)
                         say(
                             "${e.javaClass.simpleName}: ${e.message}\n" +
-                                "Revisa las notificaciones de la PS4 antes de reintentar.",
+                                "Revisa las notificaciones de la PS4 antes de reintentar. " +
+                                "Si la consola está en reposo o apagada, actívala, carga el payload y reintenta.",
                             Tone.ERROR
                         )
                     }
@@ -1244,6 +1287,7 @@ class MainActivity : Activity() {
         var completed = false
         var sawProgress = false
         var sizeWarned = false
+        var restNoted = false
         while (mine == run && !isDestroyed) {
             Thread.sleep(3000)
             val p = try {
@@ -1262,26 +1306,54 @@ class MainActivity : Activity() {
                     )
                     return
                 }
-                if (direct) {
-                    say(
-                        "${pkg.id}\nLa PS4 sigue descargando sola. Vuelve a la misma red para ver el progreso.",
-                        Tone.INFO
-                    )
+                // Sin respuesta del payload NO se corta la vigilancia: la tarea ya esta
+                // aceptada y BGFT (servicio del sistema) sigue descargando aunque la consola
+                // entre en reposo y el payload se congele. Solo se avisa una vez y se sigue
+                // sondeando en silencio; al volver la consola, el progreso se retoma solo.
+                // Nunca se marca FAILED ni se detiene el Relay por un ping perdido.
+                if (!restNoted) {
+                    restNoted = true
+                    if (direct) {
+                        say(
+                            "${pkg.id}\nLa consola no responde (puede estar en reposo). " +
+                                "La descarga directa continúa; el progreso se retomará al volver.",
+                            Tone.INFO
+                        )
+                    } else {
+                        say(
+                            "${pkg.id}\nLa consola no responde (puede estar en reposo). " +
+                                "El Relay sigue sirviendo: mantén este dispositivo encendido y en la misma red.",
+                            Tone.ERROR
+                        )
+                    }
+                }
+                continue
+            }
+            restNoted = false
+            val bgftError = p.optLong("error")
+            if (bgftError != 0L) {
+                // Un error de la tarea no debe tumbar el servidor: la PS4 puede reintentar y
+                // el Relay se apaga solo por inactividad o cuando el usuario desconecta.
+                // El codigo se traduce a una accion concreta (BgftError) y el reintento es
+                // manual: repetir el envio sin resolver la causa solo consume el enlace.
+                if (BgftError.isUserCancelled(bgftError)) {
+                    ConnState.markTask(key, TaskStatus.CANCELLED, taskId)
+                    ConnState.persist(this)
+                    say("${pkg.id}\nDescarga cancelada en la consola. Puedes enviarla otra vez.", Tone.INFO)
+                    return
+                }
+                ConnState.markTask(key, TaskStatus.FAILED, taskId)
+                ConnState.persist(this)
+                val info = BgftError.describe(bgftError)
+                if (info != null) {
+                    say("${pkg.id}\n${info.title}. ${info.action}", Tone.ERROR)
+                    if (info.manualRetry) showRetry()
                 } else {
                     say(
-                        "${pkg.id}\nNo se pudo leer el progreso. La tarea sigue en la PS4; " +
-                            "revisa su pantalla de descargas.",
+                        "${pkg.id}\nLa PS4 informa el error ${BgftError.hexLabel(bgftError)}. Revisa la consola.",
                         Tone.ERROR
                     )
                 }
-                return
-            }
-            if (p.optLong("error") != 0L) {
-                // Un error de la tarea no debe tumbar el servidor: la PS4 puede reintentar y
-                // el Relay se apaga solo por inactividad o cuando el usuario desconecta.
-                ConnState.markTask(key, TaskStatus.FAILED, taskId)
-                ConnState.persist(this)
-                say("La PS4 informa el error ${p.optLong("error")} en ${pkg.id}. Revisa la consola.", Tone.ERROR)
                 return
             }
             val total = p.optLong("length_total")
